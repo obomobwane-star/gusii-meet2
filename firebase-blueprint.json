@@ -1,0 +1,471 @@
+{
+  "entities": {
+    "AdminRecord": {
+      "title": "AdminRecord",
+      "description": "Allowlist entry granting administrative privileges to a specific verified UID.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "note": { "type": "string", "maxLength": 200 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid"]
+    },
+    "Profile": {
+      "title": "Profile",
+      "description": "Public discovery profile for a pet lover (strictly excludes PII such as email, phone, DOB, and ID details).",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "displayName": { "type": "string", "minLength": 2, "maxLength": 60 },
+        "age": { "type": "integer", "description": "Derived age in years, strictly 18 or older." },
+        "ageConfirmed": { "type": "boolean" },
+        "gender": { "type": "string", "enum": ["woman", "man", "non-binary"] },
+        "lookingFor": { "type": "string", "enum": ["everyone", "women", "men"] },
+        "city": { "type": "string", "minLength": 2, "maxLength": 80 },
+        "neighborhood": { "type": "string", "maxLength": 80 },
+        "preferredTimes": { "type": "string", "minLength": 2, "maxLength": 100 },
+        "favoriteSpot": { "type": "string", "maxLength": 100 },
+        "bio": { "type": "string", "minLength": 10, "maxLength": 500 },
+        "primaryPhotoUrl": { "type": "string", "minLength": 1, "maxLength": 1000 },
+        "coverPhotoUrl": { "type": "string", "maxLength": 1000 },
+        "petName": { "type": "string", "minLength": 1, "maxLength": 50 },
+        "petSpecies": { "type": "string", "enum": ["dog", "cat", "rabbit", "bird", "other"] },
+        "petBreed": { "type": "string", "minLength": 2, "maxLength": 80 },
+        "petAge": { "type": "string", "minLength": 1, "maxLength": 30 },
+        "petPersonality": { "type": "array", "description": "1 to 6 short personality trait strings." },
+        "petBio": { "type": "string", "maxLength": 400 },
+        "petVaccinated": { "type": "boolean" },
+        "verificationStatus": { "type": "string", "enum": ["unverified", "pending", "approved", "rejected"] },
+        "accountStatus": { "type": "string", "enum": ["active", "suspended"] },
+        "membershipTier": { "type": "string", "enum": ["free", "plus", "priority"] },
+        "isSampleProfile": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "userId", "displayName", "age", "ageConfirmed", "gender", "lookingFor",
+        "city", "preferredTimes", "bio", "primaryPhotoUrl", "petName",
+        "petSpecies", "petBreed", "petAge", "petPersonality", "petVaccinated",
+        "verificationStatus", "accountStatus", "membershipTier", "isSampleProfile",
+        "createdAt", "updatedAt"
+      ]
+    },
+    "UserPrivate": {
+      "title": "UserPrivate",
+      "description": "Isolated PII record readable only by the owning user or an admin.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "email": { "type": "string", "maxLength": 120 },
+        "dateOfBirth": { "type": "string", "pattern": "^\\d{4}-\\d{2}-\\d{2}$", "maxLength": 10 },
+        "phone": { "type": "string", "maxLength": 30 },
+        "emergencyContactName": { "type": "string", "maxLength": 80 },
+        "emergencyContactPhone": { "type": "string", "maxLength": 30 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "email", "dateOfBirth", "updatedAt"]
+    },
+    "ContactCard": {
+      "title": "ContactCard",
+      "description": "Member contact phone number hidden from public views and readable only by owner, admin, or buyers with an active 24h KSh 100 chat pass.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "phone": { "type": "string", "minLength": 7, "maxLength": 30, "pattern": "^[0-9+\\s\\-()]{7,30}$" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "phone", "updatedAt"]
+    },
+    "Verification": {
+      "title": "Verification",
+      "description": "Identity and pet-photo verification request reviewed by admin.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "displayName": { "type": "string", "minLength": 2, "maxLength": 60 },
+        "gender": { "type": "string", "enum": ["woman", "man", "non-binary"] },
+        "idType": { "type": "string", "enum": ["passport", "drivers_license", "national_id"] },
+        "idLast4": { "type": "string", "minLength": 4, "maxLength": 4, "pattern": "^[a-zA-Z0-9]{4}$" },
+        "poseCode": { "type": "string", "minLength": 4, "maxLength": 12 },
+        "petPhotoConfirmed": { "type": "boolean" },
+        "ageConfirmed": { "type": "boolean" },
+        "safetyPledgeAccepted": { "type": "boolean" },
+        "selfiePhotoUrl": { "type": "string", "maxLength": 1000 },
+        "notes": { "type": "string", "maxLength": 400 },
+        "status": { "type": "string", "enum": ["pending", "approved", "rejected"] },
+        "adminNote": { "type": "string", "maxLength": 300 },
+        "submittedAt": { "type": "string", "format": "date-time" },
+        "reviewedBy": { "type": "string", "maxLength": 128 }
+      },
+      "required": [
+        "userId", "displayName", "gender", "idType", "idLast4", "poseCode",
+        "petPhotoConfirmed", "ageConfirmed", "safetyPledgeAccepted", "status", "submittedAt"
+      ]
+    },
+    "Swipe": {
+      "title": "Swipe",
+      "description": "Individual swipe interaction from one user toward another profile.",
+      "type": "object",
+      "properties": {
+        "fromUserId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "toUserId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "action": { "type": "string", "enum": ["like", "pass", "super"] },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["fromUserId", "toUserId", "action", "createdAt"]
+    },
+    "Match": {
+      "title": "Match",
+      "description": "Matched pair between two profiles enabling chat and playdate coordination.",
+      "type": "object",
+      "properties": {
+        "matchId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "userAId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "userBId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "userAName": { "type": "string", "maxLength": 60 },
+        "userBName": { "type": "string", "maxLength": 60 },
+        "userAPhoto": { "type": "string", "maxLength": 1000 },
+        "userBPhoto": { "type": "string", "maxLength": 1000 },
+        "userAPet": { "type": "string", "maxLength": 80 },
+        "userBPet": { "type": "string", "maxLength": 80 },
+        "lastMessage": { "type": "string", "maxLength": 300 },
+        "lastMessageAt": { "type": "string", "format": "date-time" },
+        "status": { "type": "string", "enum": ["active", "unmatched", "blocked"] },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "matchId", "userAId", "userBId", "userAName", "userBName",
+        "userAPhoto", "userBPhoto", "userAPet", "userBPet",
+        "lastMessage", "lastMessageAt", "status", "createdAt"
+      ]
+    },
+    "Message": {
+      "title": "Message",
+      "description": "Chat message inside a match thread.",
+      "type": "object",
+      "properties": {
+        "matchId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "senderId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "senderName": { "type": "string", "maxLength": 60 },
+        "text": { "type": "string", "minLength": 1, "maxLength": 1000 },
+        "messageType": { "type": "string", "enum": ["text", "playdate_invite", "system"] },
+        "playdateId": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["matchId", "senderId", "senderName", "text", "messageType", "createdAt"]
+    },
+    "Playdate": {
+      "title": "Playdate",
+      "description": "Scheduled pet playdate proposal with location, date, and time.",
+      "type": "object",
+      "properties": {
+        "playdateId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "matchId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "proposerId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "participantId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "location": { "type": "string", "minLength": 2, "maxLength": 120 },
+        "scheduledDate": { "type": "string", "pattern": "^\\d{4}-\\d{2}-\\d{2}$", "maxLength": 10 },
+        "scheduledTime": { "type": "string", "minLength": 2, "maxLength": 20 },
+        "notes": { "type": "string", "maxLength": 400 },
+        "status": { "type": "string", "enum": ["proposed", "accepted", "declined", "cancelled", "completed"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "playdateId", "matchId", "proposerId", "participantId", "location",
+        "scheduledDate", "scheduledTime", "status", "createdAt", "updatedAt"
+      ]
+    },
+    "ServiceOffering": {
+      "title": "ServiceOffering",
+      "description": "Admin-managed membership plan, verification express tier, or playdate service.",
+      "type": "object",
+      "properties": {
+        "serviceId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "name": { "type": "string", "minLength": 2, "maxLength": 80 },
+        "category": { "type": "string", "enum": ["membership", "verification", "playdate_pass", "safety"] },
+        "priceCents": { "type": "integer" },
+        "billingCycle": { "type": "string", "enum": ["once", "monthly", "yearly"] },
+        "description": { "type": "string", "minLength": 5, "maxLength": 400 },
+        "features": { "type": "array", "description": "Up to 8 feature strings." },
+        "active": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "serviceId", "name", "category", "priceCents", "billingCycle",
+        "description", "features", "active", "createdAt", "updatedAt"
+      ]
+    },
+    "Payment": {
+      "title": "Payment",
+      "description": "Payment request and transaction record reviewed by admin.",
+      "type": "object",
+      "properties": {
+        "paymentId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "userId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "userDisplayName": { "type": "string", "maxLength": 60 },
+        "serviceId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "serviceName": { "type": "string", "maxLength": 80 },
+        "amountCents": { "type": "integer" },
+        "currency": { "type": "string", "enum": ["KES", "USD"] },
+        "paymentMethod": { "type": "string", "enum": ["mpesa", "card_sandbox", "bank_transfer", "apple_pay_sandbox"] },
+        "mpesaPhone": { "type": "string", "maxLength": 20 },
+        "mpesaReceipt": { "type": "string", "maxLength": 40 },
+        "referenceCode": { "type": "string", "minLength": 4, "maxLength": 40 },
+        "status": { "type": "string", "enum": ["pending", "completed", "refunded", "disputed"] },
+        "notes": { "type": "string", "maxLength": 300 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "paymentId", "userId", "userDisplayName", "serviceId", "serviceName",
+        "amountCents", "currency", "paymentMethod", "referenceCode",
+        "status", "createdAt", "updatedAt"
+      ]
+    },
+    "ChatUnlock": {
+      "title": "ChatUnlock",
+      "description": "KES 100 (100 bob) 24-hour chat pass unlocking messaging with a single target profile.",
+      "type": "object",
+      "properties": {
+        "unlockId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "buyerId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "buyerName": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "targetUserId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "targetName": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "targetPhoto": { "type": "string", "maxLength": 1000 },
+        "amountKes": { "type": "integer", "description": "Strictly 100 KES (100 bob)." },
+        "currency": { "type": "string", "enum": ["KES"] },
+        "mpesaPhone": { "type": "string", "minLength": 9, "maxLength": 16, "pattern": "^[0-9+]{9,16}$" },
+        "mpesaReceipt": { "type": "string", "minLength": 6, "maxLength": 20, "pattern": "^[A-Z0-9]{6,20}$" },
+        "status": { "type": "string", "enum": ["active", "revoked"] },
+        "adminNote": { "type": "string", "maxLength": 200 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "expiresAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "unlockId", "buyerId", "buyerName", "targetUserId", "targetName", "targetPhoto",
+        "amountKes", "currency", "mpesaPhone", "mpesaReceipt", "status", "createdAt", "expiresAt"
+      ]
+    },
+    "SafetyReport": {
+      "title": "SafetyReport",
+      "description": "User safety report reviewed and resolved by admin.",
+      "type": "object",
+      "properties": {
+        "reportId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "reporterId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "reporterName": { "type": "string", "maxLength": 60 },
+        "reportedUserId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "reportedUserName": { "type": "string", "maxLength": 60 },
+        "category": { "type": "string", "enum": ["inappropriate_photo", "fake_profile", "harassment", "unsafe_playdate", "payment_dispute", "other"] },
+        "details": { "type": "string", "minLength": 5, "maxLength": 600 },
+        "status": { "type": "string", "enum": ["open", "investigating", "resolved", "dismissed"] },
+        "adminResolution": { "type": "string", "maxLength": 400 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "reportId", "reporterId", "reporterName", "reportedUserId",
+        "reportedUserName", "category", "details", "status", "createdAt", "updatedAt"
+      ]
+    },
+    "BlockRecord": {
+      "title": "BlockRecord",
+      "description": "Record indicating one user has blocked another.",
+      "type": "object",
+      "properties": {
+        "blockerId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "blockedUserId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["blockerId", "blockedUserId", "createdAt"]
+    },
+    "PhotoPost": {
+      "title": "PhotoPost",
+      "description": "Facebook-style photo post shared by a member showcasing themselves and their pet.",
+      "type": "object",
+      "properties": {
+        "postId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "authorId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "authorName": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "authorPhoto": { "type": "string", "maxLength": 1000 },
+        "authorVerified": { "type": "boolean" },
+        "photoUrl": { "type": "string", "minLength": 1, "maxLength": 1000 },
+        "mediaType": { "type": "string", "enum": ["photo", "video"] },
+        "videoUrl": { "type": "string", "maxLength": 1000 },
+        "thumbnailUrl": { "type": "string", "maxLength": 1000 },
+        "durationSec": { "type": "integer" },
+        "caption": { "type": "string", "minLength": 1, "maxLength": 600 },
+        "petTag": { "type": "string", "maxLength": 80 },
+        "location": { "type": "string", "maxLength": 100 },
+        "visibility": { "type": "string", "enum": ["public", "hidden"] },
+        "likesCount": { "type": "integer" },
+        "commentsCount": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "postId", "authorId", "authorName", "authorPhoto", "authorVerified",
+        "photoUrl", "caption", "visibility", "likesCount", "commentsCount",
+        "createdAt", "updatedAt"
+      ]
+    },
+    "Story": {
+      "title": "Story",
+      "description": "Facebook-style 24-hour photo or video story posted by a member.",
+      "type": "object",
+      "properties": {
+        "storyId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "authorId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "authorName": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "authorPhoto": { "type": "string", "maxLength": 1000 },
+        "authorVerified": { "type": "boolean" },
+        "mediaType": { "type": "string", "enum": ["photo", "video"] },
+        "mediaUrl": { "type": "string", "minLength": 1, "maxLength": 1000 },
+        "caption": { "type": "string", "maxLength": 200 },
+        "petTag": { "type": "string", "maxLength": 80 },
+        "visibility": { "type": "string", "enum": ["public", "hidden"] },
+        "viewsCount": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "expiresAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "storyId", "authorId", "authorName", "authorPhoto", "authorVerified",
+        "mediaType", "mediaUrl", "visibility", "viewsCount", "createdAt", "expiresAt"
+      ]
+    },
+    "PostLike": {
+      "title": "PostLike",
+      "description": "Individual like reaction on a photo post.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "createdAt"]
+    },
+    "PostComment": {
+      "title": "PostComment",
+      "description": "Comment inside a photo post lightbox viewer.",
+      "type": "object",
+      "properties": {
+        "commentId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "postId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "authorId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "authorName": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "text": { "type": "string", "minLength": 1, "maxLength": 400 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["commentId", "postId", "authorId", "authorName", "text", "createdAt"]
+    },
+    "Booking": {
+      "title": "Booking",
+      "description": "Direct Book Me request for a meetup or pet playdate with location, date, time, and fee.",
+      "type": "object",
+      "properties": {
+        "bookingId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "requesterId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "requesterName": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "hostUserId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "hostName": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "hostPhoto": { "type": "string", "maxLength": 1000 },
+        "hostPet": { "type": "string", "maxLength": 80 },
+        "location": { "type": "string", "minLength": 2, "maxLength": 120 },
+        "scheduledDate": { "type": "string", "pattern": "^\\d{4}-\\d{2}-\\d{2}$", "maxLength": 10 },
+        "scheduledTime": { "type": "string", "minLength": 2, "maxLength": 20 },
+        "bookingType": { "type": "string", "enum": ["playdate", "coffee_walk", "hosted_meetup"] },
+        "feeCents": { "type": "integer" },
+        "notes": { "type": "string", "maxLength": 400 },
+        "status": { "type": "string", "enum": ["pending", "accepted", "declined", "cancelled", "completed"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "bookingId", "requesterId", "requesterName", "hostUserId", "hostName",
+        "hostPhoto", "hostPet", "location", "scheduledDate", "scheduledTime",
+        "bookingType", "feeCents", "status", "createdAt", "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/admins/{adminId}": {
+      "schema": { "$ref": "#/entities/AdminRecord" },
+      "description": "Admin role allowlist checked by security rules."
+    },
+    "/profiles/{userId}": {
+      "schema": { "$ref": "#/entities/Profile" },
+      "description": "Public discovery profiles showcasing owners and their pets."
+    },
+    "/userPrivate/{userId}": {
+      "schema": { "$ref": "#/entities/UserPrivate" },
+      "description": "Private PII isolated from discovery profiles."
+    },
+    "/verifications/{userId}": {
+      "schema": { "$ref": "#/entities/Verification" },
+      "description": "Identity and pet-photo verification requests for men and women."
+    },
+    "/swipes/{swipeId}": {
+      "schema": { "$ref": "#/entities/Swipe" },
+      "description": "User swipe history (like, pass, super)."
+    },
+    "/matches/{matchId}": {
+      "schema": { "$ref": "#/entities/Match" },
+      "description": "Matched user pairs."
+    },
+    "/matches/{matchId}/messages/{messageId}": {
+      "schema": { "$ref": "#/entities/Message" },
+      "description": "Real-time chat messages scoped to a match parent document."
+    },
+    "/playdates/{playdateId}": {
+      "schema": { "$ref": "#/entities/Playdate" },
+      "description": "Playdate proposals and confirmations between matched users."
+    },
+    "/services/{serviceId}": {
+      "schema": { "$ref": "#/entities/ServiceOffering" },
+      "description": "Admin-managed plans and services."
+    },
+    "/payments/{paymentId}": {
+      "schema": { "$ref": "#/entities/Payment" },
+      "description": "Checkout transactions and payment ledger."
+    },
+    "/reports/{reportId}": {
+      "schema": { "$ref": "#/entities/SafetyReport" },
+      "description": "User safety reports."
+    },
+    "/blocks/{blockId}": {
+      "schema": { "$ref": "#/entities/BlockRecord" },
+      "description": "User block relationships."
+    },
+    "/posts/{postId}": {
+      "schema": { "$ref": "#/entities/PhotoPost" },
+      "description": "Community photo feed posts with likes and comments."
+    },
+    "/posts/{postId}/likes/{userId}": {
+      "schema": { "$ref": "#/entities/PostLike" },
+      "description": "Per-user likes on a photo post."
+    },
+    "/posts/{postId}/comments/{commentId}": {
+      "schema": { "$ref": "#/entities/PostComment" },
+      "description": "Comments posted on a photo."
+    },
+    "/bookings/{bookingId}": {
+      "schema": { "$ref": "#/entities/Booking" },
+      "description": "Direct Book Me requests between members."
+    },
+    "/stories/{storyId}": {
+      "schema": { "$ref": "#/entities/Story" },
+      "description": "Facebook-style photo and video stories shown at the top of the feed."
+    },
+    "/chatUnlocks/{unlockId}": {
+      "schema": { "$ref": "#/entities/ChatUnlock" },
+      "description": "Per-profile 24-hour KES 100 chat unlock passes verified by admin."
+    },
+    "/contactCards/{userId}": {
+      "schema": { "$ref": "#/entities/ContactCard" },
+      "description": "Paywalled member phone numbers readable only by owner, admin, or buyers with an active 24h chat pass."
+    }
+  }
+}

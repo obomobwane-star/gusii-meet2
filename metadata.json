@@ -1,0 +1,6 @@
+{
+  "name": "Kindred Paws",
+  "description": "A verified dating and playdate app for pet lovers with swipe matching, real-time chat, age and identity verification, payments, and admin safety controls.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
