@@ -426,6 +426,7 @@ app.get('/api/health', (_req, res) => {
     hasIdScanner: Boolean(geminiAi),
     hasEmailOtp: Boolean(getEmailProvider()),
     emailOtpProvider: getEmailProvider() || null,
+    emailOtpDiag: getEmailOtpDiagnostics(),
     configured: isDarajaConfigured(),
   });
 });
@@ -1662,11 +1663,106 @@ function pruneOtpMaps() {
 const otpPruneTimer = setInterval(pruneOtpMaps, 5 * 60 * 1000);
 if (typeof otpPruneTimer.unref === 'function') otpPruneTimer.unref();
 
+function cleanSecretValue(raw) {
+  let v = String(raw || '').trim();
+  if (
+    (v.startsWith('"') && v.endsWith('"') && v.length >= 2) ||
+    (v.startsWith("'") && v.endsWith("'") && v.length >= 2)
+  ) {
+    v = v.slice(1, -1).trim();
+  }
+  return v;
+}
+
+function parseEmailFrom(raw) {
+  const cleaned = cleanSecretValue(raw);
+  if (!cleaned) return { name: 'Gusii Meet', email: '', valid: false, hadAngleBrackets: false };
+  const angleMatch = cleaned.match(/^(.*?)<([^<>]+)>$/);
+  if (angleMatch) {
+    const name = cleanSecretValue(angleMatch[1]).slice(0, 80) || 'Gusii Meet';
+    const email = angleMatch[2].trim().toLowerCase();
+    const valid = /^[^\s@<>]+@[^\s@<>]+\.[^\s@<>]+$/.test(email);
+    return { name, email, valid, hadAngleBrackets: true };
+  }
+  const email = cleaned.toLowerCase();
+  const valid = /^[^\s@<>]+@[^\s@<>]+\.[^\s@<>]+$/.test(email);
+  return { name: 'Gusii Meet', email, valid, hadAngleBrackets: false };
+}
+
 function getEmailProvider() {
-  if (process.env.BREVO_API_KEY && process.env.EMAIL_FROM) return 'brevo';
-  if (process.env.RESEND_API_KEY) return 'resend';
-  if (process.env.SMTP_USER && process.env.SMTP_PASS) return 'smtp';
+  if (cleanSecretValue(process.env.BREVO_API_KEY) && cleanSecretValue(process.env.EMAIL_FROM)) {
+    return 'brevo';
+  }
+  if (cleanSecretValue(process.env.RESEND_API_KEY)) return 'resend';
+  if (cleanSecretValue(process.env.SMTP_USER) && cleanSecretValue(process.env.SMTP_PASS)) {
+    return 'smtp';
+  }
   return null;
+}
+
+function getEmailOtpDiagnostics() {
+  const brevoKey = cleanSecretValue(process.env.BREVO_API_KEY);
+  const parsedFrom = parseEmailFrom(process.env.EMAIL_FROM);
+  return {
+    provider: getEmailProvider(),
+    hasBrevoApiKey: Boolean(brevoKey),
+    brevoKeyLooksLikeApiV3: brevoKey.startsWith('xkeysib-'),
+    brevoKeyLooksLikeSmtpKey: brevoKey.startsWith('xsmtpsib-'),
+    hasEmailFrom: Boolean(cleanSecretValue(process.env.EMAIL_FROM)),
+    emailFromFormatValid: parsedFrom.valid,
+    emailFromHadDisplayName: parsedFrom.hadAngleBrackets,
+    hasResendApiKey: Boolean(cleanSecretValue(process.env.RESEND_API_KEY)),
+    hasSmtpCredentials: Boolean(
+      cleanSecretValue(process.env.SMTP_USER) && cleanSecretValue(process.env.SMTP_PASS)
+    ),
+  };
+}
+
+function sanitizeProviderMessage(raw) {
+  let msg = String(raw || '').replace(/[\r\n\t]+/g, ' ').trim();
+  // Redact any potential API keys, bearer tokens, emails, or 6-digit OTP codes
+  msg = msg
+    .replace(/xkeysib-[a-zA-Z0-9\-_]+/gi, '[REDACTED_KEY]')
+    .replace(/xsmtpsib-[a-zA-Z0-9\-_]+/gi, '[REDACTED_KEY]')
+    .replace(/re_[a-zA-Z0-9\-_]+/gi, '[REDACTED_KEY]')
+    .replace(/[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}/g, '[email]')
+    .replace(/\b\d{6}\b/g, '[code]');
+  return msg.slice(0, 180);
+}
+
+function createEmailDeliveryError(provider, status, providerCode, userMessage, rawDetail = '') {
+  const err = new Error(userMessage);
+  err.provider = provider;
+  err.providerStatus = status;
+  err.providerCode = String(providerCode || '').slice(0, 60);
+  err.sanitizedDetail = sanitizeProviderMessage(rawDetail);
+  return err;
+}
+
+function describeBrevoFailure(status, code, rawMessage) {
+  const cleanCode = String(code || '').toLowerCase();
+  const detail = sanitizeProviderMessage(rawMessage);
+  const suffix = detail ? ` (${detail})` : '';
+
+  if (status === 401) {
+    return `Brevo rejected the API key (HTTP 401)${suffix}. Confirm BREVO_API_KEY is a Brevo v3 API key starting with "xkeysib-" (not an SMTP key) and check Authorized IPs in Brevo security settings.`;
+  }
+  if (status === 403) {
+    if (cleanCode.includes('ip') || detail.toLowerCase().includes('ip')) {
+      return `Brevo blocked this server's IP address (HTTP 403)${suffix}. Add/disable IP restriction under Brevo → Security → Authorized IPs.`;
+    }
+    return `Brevo refused permission to send (HTTP 403)${suffix}. Verify your sender email and confirm transactional email sending is enabled on your Brevo account.`;
+  }
+  if (status === 400 || status === 422) {
+    if (detail.toLowerCase().includes('sender') || detail.toLowerCase().includes('from') || cleanCode.includes('invalid_parameter')) {
+      return `Brevo rejected the email sender or payload (HTTP ${status})${suffix}. Confirm EMAIL_FROM is a verified sender email in Brevo → Senders & IP.`;
+    }
+    return `Brevo rejected the request (HTTP ${status})${suffix}.`;
+  }
+  if (status === 429) {
+    return `Brevo rate limit reached (HTTP 429)${suffix}. Please wait a moment and try again.`;
+  }
+  return `Brevo failed to send the verification email (HTTP ${status})${suffix}.`;
 }
 
 function isLegacyPhoneAlias(email) {
@@ -1726,35 +1822,75 @@ async function sendOtpEmail(toEmail, code) {
   const html = buildOtpEmailHtml(code);
 
   if (provider === 'brevo') {
-    const senderEmail = String(process.env.EMAIL_FROM).trim();
+    const apiKey = cleanSecretValue(process.env.BREVO_API_KEY);
+    const sender = parseEmailFrom(process.env.EMAIL_FROM);
+
+    if (apiKey.startsWith('xsmtpsib-')) {
+      throw createEmailDeliveryError(
+        'brevo',
+        400,
+        'smtp_key_used',
+        'BREVO_API_KEY looks like an SMTP key ("xsmtpsib-"), not a Brevo v3 API key ("xkeysib-"). Generate a v3 API key in Brevo → SMTP & API → API Keys.',
+        'SMTP key supplied instead of API v3 key'
+      );
+    }
+
+    if (!sender.valid) {
+      throw createEmailDeliveryError(
+        'brevo',
+        400,
+        'invalid_sender_format',
+        'EMAIL_FROM is not a valid email address. Set it to your verified sender email (e.g. you@example.com or Gusii Meet <you@example.com>).',
+        'Invalid EMAIL_FROM format'
+      );
+    }
+
     const res = await fetch('https://api.brevo.com/v3/smtp/email', {
       method: 'POST',
+      signal: AbortSignal.timeout(15000),
       headers: {
-        'api-key': process.env.BREVO_API_KEY,
+        'api-key': apiKey,
         'Content-Type': 'application/json',
         Accept: 'application/json',
       },
       body: JSON.stringify({
-        sender: { name: 'Gusii Meet', email: senderEmail },
+        sender: { name: sender.name, email: sender.email },
         to: [{ email: toEmail }],
         subject,
         textContent: text,
         htmlContent: html,
       }),
     });
+
     if (!res.ok) {
-      const body = await res.text().catch(() => '');
-      throw new Error(`Email provider (Brevo) rejected the request (HTTP ${res.status}): ${body.slice(0, 120)}`);
+      const rawBody = await res.text().catch(() => '');
+      let parsed = null;
+      try {
+        parsed = JSON.parse(rawBody);
+      } catch {
+        parsed = null;
+      }
+      const brevoCode = parsed?.code || '';
+      const brevoMessage = parsed?.message || rawBody;
+      throw createEmailDeliveryError(
+        'brevo',
+        res.status,
+        brevoCode,
+        describeBrevoFailure(res.status, brevoCode, brevoMessage),
+        brevoMessage
+      );
     }
     return;
   }
 
   if (provider === 'resend') {
-    const sender = String(process.env.EMAIL_FROM || 'Gusii Meet <onboarding@resend.dev>').trim();
+    const apiKey = cleanSecretValue(process.env.RESEND_API_KEY);
+    const sender = cleanSecretValue(process.env.EMAIL_FROM) || 'Gusii Meet <onboarding@resend.dev>';
     const res = await fetch('https://api.resend.com/emails', {
       method: 'POST',
+      signal: AbortSignal.timeout(15000),
       headers: {
-        Authorization: `Bearer ${process.env.RESEND_API_KEY}`,
+        Authorization: `Bearer ${apiKey}`,
         'Content-Type': 'application/json',
       },
       body: JSON.stringify({
@@ -1893,9 +2029,25 @@ app.post('/api/auth/otp/send', authenticate, async (req, res) => {
       expiresInMinutes: Math.floor(OTP_TTL_MS / 60000),
     });
   } catch (error) {
-    console.error('OTP send error:', error?.message || error);
+    const provider = error?.provider || getEmailProvider() || 'unknown';
+    const providerStatus = error?.providerStatus || null;
+    const providerCode = error?.providerCode || '';
+    const sanitizedDetail = error?.sanitizedDetail || sanitizeProviderMessage(error?.message || '');
+    console.error('OTP send error:', JSON.stringify({
+      provider,
+      providerStatus,
+      providerCode,
+      detail: sanitizedDetail,
+      diag: getEmailOtpDiagnostics(),
+    }));
     return res.status(502).json({
-      error: 'Could not send the verification email right now. Please check your email settings or try again.',
+      error:
+        error?.providerStatus
+          ? error.message
+          : 'Could not send the verification email right now. Please check your email settings or try again.',
+      provider,
+      ...(providerStatus ? { providerStatus } : {}),
+      ...(providerCode ? { providerCode } : {}),
     });
   }
 });
