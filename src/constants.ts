@@ -73,6 +73,29 @@ export function extractPhoneFromAlias(email?: string | null): string {
   return email.slice(0, email.indexOf('@')).replace(/^p_/, '');
 }
 
+/**
+ * Normalizes Kenyan mobile inputs (07..., 01..., 7..., 1..., 254..., +254...)
+ * to strict E.164 format (+2547XXXXXXXX or +2541XXXXXXXX).
+ * Returns null if the input does not match a valid Kenyan mobile number.
+ */
+export function normalizeKenyanPhone(raw: string): string | null {
+  const cleaned = raw.trim().replace(/[\s\-()]/g, '');
+  if (!cleaned) return null;
+  let digits = cleaned.startsWith('+') ? cleaned.slice(1) : cleaned;
+  if (!/^\d+$/.test(digits)) return null;
+  if (digits.startsWith('0') && digits.length === 10) {
+    digits = `254${digits.slice(1)}`;
+  } else if ((digits.startsWith('7') || digits.startsWith('1')) && digits.length === 9) {
+    digits = `254${digits}`;
+  }
+  if (!/^254[17]\d{8}$/.test(digits)) return null;
+  return `+${digits}`;
+}
+
+export function isValidKenyanPhone(raw: string): boolean {
+  return normalizeKenyanPhone(raw) !== null;
+}
+
 export interface UnlockPackageDefinition {
   id: string;
   name: string;

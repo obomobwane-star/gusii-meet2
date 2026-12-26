@@ -1,7 +1,9 @@
 import express from 'express';
 import cors from 'cors';
+import crypto from 'crypto';
 import dotenv from 'dotenv';
 import fs from 'fs';
+import nodemailer from 'nodemailer';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import { initializeApp, cert, getApps, getApp } from 'firebase-admin/app';
@@ -422,6 +424,8 @@ app.get('/api/health', (_req, res) => {
         : null,
     databaseId: RESOLVED_DATABASE_ID,
     hasIdScanner: Boolean(geminiAi),
+    hasEmailOtp: Boolean(getEmailProvider()),
+    emailOtpProvider: getEmailProvider() || null,
     configured: isDarajaConfigured(),
   });
 });
@@ -1622,6 +1626,351 @@ app.post(
     }
   }
 );
+
+// ==================== 6-Digit Email OTP Verification (Free-Tier HTTPS/SMTP) ====================
+const PHONE_EMAIL_DOMAIN = 'phone.gusiimeet.app';
+const OTP_SIGNING_SECRET = process.env.OTP_SIGNING_SECRET || crypto.randomBytes(32).toString('hex');
+const OTP_TTL_MS = 10 * 60 * 1000;
+const OTP_RESEND_COOLDOWN_MS = 60 * 1000;
+const OTP_MAX_ATTEMPTS = 5;
+const OTP_MAX_SENDS_PER_HOUR = 5;
+const OTP_MAX_IP_SENDS_PER_HOUR = 20;
+
+const otpChallenges = new Map();
+const otpVerifiedEmails = new Map();
+const otpSendHistoryByUid = new Map();
+const otpSendHistoryByIp = new Map();
+
+function pruneOtpMaps() {
+  const now = Date.now();
+  const oneHourAgo = now - 60 * 60 * 1000;
+  for (const [k, entry] of otpChallenges.entries()) {
+    if (entry.expiresAt <= now) otpChallenges.delete(k);
+  }
+  for (const [k, list] of otpSendHistoryByUid.entries()) {
+    const fresh = list.filter((t) => t > oneHourAgo);
+    if (fresh.length) otpSendHistoryByUid.set(k, fresh);
+    else otpSendHistoryByUid.delete(k);
+  }
+  for (const [k, list] of otpSendHistoryByIp.entries()) {
+    const fresh = list.filter((t) => t > oneHourAgo);
+    if (fresh.length) otpSendHistoryByIp.set(k, fresh);
+    else otpSendHistoryByIp.delete(k);
+  }
+}
+
+const otpPruneTimer = setInterval(pruneOtpMaps, 5 * 60 * 1000);
+if (typeof otpPruneTimer.unref === 'function') otpPruneTimer.unref();
+
+function getEmailProvider() {
+  if (process.env.BREVO_API_KEY && process.env.EMAIL_FROM) return 'brevo';
+  if (process.env.RESEND_API_KEY) return 'resend';
+  if (process.env.SMTP_USER && process.env.SMTP_PASS) return 'smtp';
+  return null;
+}
+
+function isLegacyPhoneAlias(email) {
+  return Boolean(email && String(email).toLowerCase().endsWith(`@${PHONE_EMAIL_DOMAIN}`));
+}
+
+function maskEmailAddress(email) {
+  const clean = String(email || '').trim().toLowerCase();
+  const at = clean.indexOf('@');
+  if (at <= 0) return clean;
+  const local = clean.slice(0, at);
+  const domain = clean.slice(at + 1);
+  if (local.length <= 2) return `${local[0]}***@${domain}`;
+  return `${local.slice(0, 2)}${'*'.repeat(Math.min(5, local.length - 2))}@${domain}`;
+}
+
+function hashOtpCode(uid, email, code) {
+  return crypto
+    .createHmac('sha256', OTP_SIGNING_SECRET)
+    .update(`${uid}:${email.toLowerCase()}:${code}`)
+    .digest();
+}
+
+function buildOtpEmailText(code) {
+  return [
+    'Welcome to Gusii Meet!',
+    '',
+    `Your 6-digit verification code is: ${code}`,
+    '',
+    'This code expires in 10 minutes. Enter it on the verification screen to activate your account.',
+    'If you did not request this code, you can safely ignore this email.',
+  ].join('\n');
+}
+
+function buildOtpEmailHtml(code) {
+  const safeCode = String(code).replace(/\D/g, '').slice(0, 6);
+  return `
+    <div style="font-family:system-ui,-apple-system,sans-serif;max-width:480px;margin:0 auto;padding:24px;background:#ffffff;border:1px solid #E4E6EB;border-radius:12px;">
+      <h2 style="margin:0 0 8px;color:#1877F2;font-size:22px;">gusii meet</h2>
+      <p style="margin:0 0 16px;color:#050505;font-size:15px;line-height:1.5;">
+        Use this 6-digit code to verify your email address and finish creating your account:
+      </p>
+      <div style="margin:20px 0;padding:16px;background:#F0F2F5;border-radius:10px;text-align:center;font-size:32px;font-weight:700;letter-spacing:8px;color:#050505;font-family:monospace;">
+        ${safeCode}
+      </div>
+      <p style="margin:0;color:#65676B;font-size:13px;line-height:1.5;">
+        This code expires in 10 minutes. Never share it with anyone. If you did not create a Gusii Meet account, ignore this email.
+      </p>
+    </div>
+  `.trim();
+}
+
+async function sendOtpEmail(toEmail, code) {
+  const provider = getEmailProvider();
+  const subject = 'Your Gusii Meet verification code';
+  const text = buildOtpEmailText(code);
+  const html = buildOtpEmailHtml(code);
+
+  if (provider === 'brevo') {
+    const senderEmail = String(process.env.EMAIL_FROM).trim();
+    const res = await fetch('https://api.brevo.com/v3/smtp/email', {
+      method: 'POST',
+      headers: {
+        'api-key': process.env.BREVO_API_KEY,
+        'Content-Type': 'application/json',
+        Accept: 'application/json',
+      },
+      body: JSON.stringify({
+        sender: { name: 'Gusii Meet', email: senderEmail },
+        to: [{ email: toEmail }],
+        subject,
+        textContent: text,
+        htmlContent: html,
+      }),
+    });
+    if (!res.ok) {
+      const body = await res.text().catch(() => '');
+      throw new Error(`Email provider (Brevo) rejected the request (HTTP ${res.status}): ${body.slice(0, 120)}`);
+    }
+    return;
+  }
+
+  if (provider === 'resend') {
+    const sender = String(process.env.EMAIL_FROM || 'Gusii Meet <onboarding@resend.dev>').trim();
+    const res = await fetch('https://api.resend.com/emails', {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${process.env.RESEND_API_KEY}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({
+        from: sender,
+        to: [toEmail],
+        subject,
+        text,
+        html,
+      }),
+    });
+    if (!res.ok) {
+      const body = await res.text().catch(() => '');
+      throw new Error(`Email provider (Resend) rejected the request (HTTP ${res.status}): ${body.slice(0, 120)}`);
+    }
+    return;
+  }
+
+  if (provider === 'smtp') {
+    const host = String(process.env.SMTP_HOST || 'smtp.gmail.com').trim();
+    const port = Number(process.env.SMTP_PORT || 465);
+    const secure = port === 465;
+    const transporter = nodemailer.createTransport({
+      host,
+      port,
+      secure,
+      auth: {
+        user: process.env.SMTP_USER,
+        pass: process.env.SMTP_PASS,
+      },
+    });
+    const sender = String(process.env.EMAIL_FROM || process.env.SMTP_USER).trim();
+    await transporter.sendMail({
+      from: sender.includes('<') ? sender : `"Gusii Meet" <${sender}>`,
+      to: toEmail,
+      subject,
+      text,
+      html,
+    });
+    return;
+  }
+
+  throw new Error('No email delivery provider configured.');
+}
+
+function getOtpVerifiedKey(uid, email) {
+  return `${uid}:${String(email || '').trim().toLowerCase()}`;
+}
+
+app.get('/api/auth/otp/status', authenticate, (req, res) => {
+  const email = String(req.user?.email || '').trim().toLowerCase();
+  const legacyPhoneAlias = isLegacyPhoneAlias(email);
+  const key = getOtpVerifiedKey(req.user.uid, email);
+  const verified = Boolean(
+    legacyPhoneAlias || req.user?.email_verified === true || otpVerifiedEmails.has(key)
+  );
+  res.json({
+    verified,
+    legacyPhoneAlias,
+    email: legacyPhoneAlias ? '' : maskEmailAddress(email),
+    providerConfigured: Boolean(getEmailProvider()),
+  });
+});
+
+app.post('/api/auth/otp/send', authenticate, async (req, res) => {
+  try {
+    const uid = req.user.uid;
+    const email = String(req.user?.email || '').trim().toLowerCase();
+
+    if (!email || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+      return res.status(400).json({ error: 'No valid email address is linked to this account.' });
+    }
+    if (isLegacyPhoneAlias(email)) {
+      return res.json({ alreadyVerified: true, legacyPhoneAlias: true });
+    }
+
+    const verifiedKey = getOtpVerifiedKey(uid, email);
+    if (req.user.email_verified === true || otpVerifiedEmails.has(verifiedKey)) {
+      return res.json({ alreadyVerified: true });
+    }
+
+    if (!getEmailProvider()) {
+      return res.status(503).json({
+        error:
+          'Email verification is not configured yet. Add free BREVO_API_KEY + EMAIL_FROM (recommended), RESEND_API_KEY, or SMTP_USER + SMTP_PASS in server secrets.',
+      });
+    }
+
+    pruneOtpMaps();
+    const now = Date.now();
+    const existing = otpChallenges.get(uid);
+    if (existing && now - existing.sentAt < OTP_RESEND_COOLDOWN_MS) {
+      const waitSec = Math.ceil((OTP_RESEND_COOLDOWN_MS - (now - existing.sentAt)) / 1000);
+      return res.status(429).json({
+        error: `Please wait ${waitSec}s before requesting another code.`,
+        retryAfterSeconds: waitSec,
+      });
+    }
+
+    const oneHourAgo = now - 60 * 60 * 1000;
+    const uidHistory = (otpSendHistoryByUid.get(uid) || []).filter((t) => t > oneHourAgo);
+    if (uidHistory.length >= OTP_MAX_SENDS_PER_HOUR) {
+      return res.status(429).json({
+        error: 'Too many verification codes sent. Please wait an hour and try again.',
+      });
+    }
+
+    const ipKey = String(req.headers['x-forwarded-for'] || req.ip || 'unknown').split(',')[0].trim();
+    const ipHistory = (otpSendHistoryByIp.get(ipKey) || []).filter((t) => t > oneHourAgo);
+    if (ipHistory.length >= OTP_MAX_IP_SENDS_PER_HOUR) {
+      return res.status(429).json({
+        error: 'Too many verification requests from this network. Please try again later.',
+      });
+    }
+
+    const code = crypto.randomInt(100000, 1000000).toString();
+    const codeHash = hashOtpCode(uid, email, code);
+
+    await sendOtpEmail(email, code);
+
+    otpChallenges.set(uid, {
+      email,
+      codeHash,
+      sentAt: now,
+      expiresAt: now + OTP_TTL_MS,
+      attempts: 0,
+    });
+    uidHistory.push(now);
+    otpSendHistoryByUid.set(uid, uidHistory);
+    ipHistory.push(now);
+    otpSendHistoryByIp.set(ipKey, ipHistory);
+
+    return res.json({
+      success: true,
+      maskedEmail: maskEmailAddress(email),
+      cooldownSeconds: Math.floor(OTP_RESEND_COOLDOWN_MS / 1000),
+      expiresInMinutes: Math.floor(OTP_TTL_MS / 60000),
+    });
+  } catch (error) {
+    console.error('OTP send error:', error?.message || error);
+    return res.status(502).json({
+      error: 'Could not send the verification email right now. Please check your email settings or try again.',
+    });
+  }
+});
+
+app.post('/api/auth/otp/verify', authenticate, async (req, res) => {
+  try {
+    const uid = req.user.uid;
+    const email = String(req.user?.email || '').trim().toLowerCase();
+    const code = String(req.body?.code || '').trim().replace(/\s+/g, '');
+
+    if (!/^\d{6}$/.test(code)) {
+      return res.status(400).json({ error: 'Enter the 6-digit code sent to your email.' });
+    }
+
+    const verifiedKey = getOtpVerifiedKey(uid, email);
+    if (req.user.email_verified === true || otpVerifiedEmails.has(verifiedKey)) {
+      return res.json({ verified: true, firebaseEmailVerifiedUpdated: req.user.email_verified === true });
+    }
+
+    const challenge = otpChallenges.get(uid);
+    if (!challenge || challenge.email !== email) {
+      return res.status(400).json({ error: 'No active verification code found. Please tap Resend code.' });
+    }
+
+    if (Date.now() > challenge.expiresAt) {
+      otpChallenges.delete(uid);
+      return res.status(400).json({ error: 'This code has expired. Please tap Resend code.' });
+    }
+
+    if (challenge.attempts >= OTP_MAX_ATTEMPTS) {
+      otpChallenges.delete(uid);
+      return res.status(429).json({ error: 'Too many incorrect attempts. Request a new code.' });
+    }
+
+    const expectedHash = challenge.codeHash;
+    const actualHash = hashOtpCode(uid, email, code);
+    const matches =
+      expectedHash.length === actualHash.length &&
+      crypto.timingSafeEqual(expectedHash, actualHash);
+
+    if (!matches) {
+      challenge.attempts += 1;
+      const remaining = OTP_MAX_ATTEMPTS - challenge.attempts;
+      if (remaining <= 0) {
+        otpChallenges.delete(uid);
+        return res.status(429).json({ error: 'Too many incorrect attempts. Please request a new code.' });
+      }
+      return res.status(400).json({
+        error: `Incorrect code. ${remaining} attempt${remaining === 1 ? '' : 's'} remaining.`,
+      });
+    }
+
+    otpChallenges.delete(uid);
+    otpVerifiedEmails.set(verifiedKey, Date.now());
+
+    // Best-effort: mark emailVerified in Firebase Auth when Admin SDK IAM is available
+    let firebaseEmailVerifiedUpdated = false;
+    if (serviceAccount && firebaseAdminStatus === 'ok' && getApps().length) {
+      try {
+        await getAuth().updateUser(uid, { emailVerified: true });
+        firebaseEmailVerifiedUpdated = true;
+      } catch (err) {
+        console.warn('Could not update Firebase emailVerified flag:', err?.message || err);
+      }
+    }
+
+    return res.json({
+      verified: true,
+      firebaseEmailVerifiedUpdated,
+    });
+  } catch (error) {
+    console.error('OTP verify error:', error?.message || error);
+    return res.status(500).json({ error: 'Could not verify the code right now. Please try again.' });
+  }
+});
 
 function resolveSiteOrigin(req) {
   const configured = String(process.env.APP_URL || '').trim().replace(/\/$/, '');

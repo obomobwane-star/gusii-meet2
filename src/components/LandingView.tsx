@@ -259,7 +259,12 @@ export const LandingView: React.FC<LandingViewProps> = ({
   const openAuthModal = (mode: 'login' | 'register' | 'reset' = 'login') => {
     setResetMessage('');
     setResetError('');
+    setAuthLocalError('');
     onClearAuthError?.();
+    if (mode === 'register') {
+      setAuthMethod('email');
+      setAuthConfirmIdentifier('');
+    }
     setAuthMode(mode);
     setAuthModalOpen(true);
   };
@@ -2052,38 +2057,44 @@ export const LandingView: React.FC<LandingViewProps> = ({
               </div>
             ) : (
               <>
-                <div className="grid grid-cols-2 gap-1 p-1 bg-[#F0F2F5] rounded-xl">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setAuthMethod('phone');
-                      setAuthEmail('');
-                      setAuthConfirmIdentifier('');
-                      setAuthLocalError('');
-                      onClearAuthError?.();
-                    }}
-                    className={`py-2 rounded-lg text-xs font-bold cursor-pointer ${
-                      authMethod === 'phone' ? 'bg-white text-[#050505] shadow-xs' : 'text-[#65676B]'
-                    }`}
-                  >
-                    Phone number
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setAuthMethod('email');
-                      setAuthEmail('');
-                      setAuthConfirmIdentifier('');
-                      setAuthLocalError('');
-                      onClearAuthError?.();
-                    }}
-                    className={`py-2 rounded-lg text-xs font-bold cursor-pointer ${
-                      authMethod === 'email' ? 'bg-white text-[#050505] shadow-xs' : 'text-[#65676B]'
-                    }`}
-                  >
-                    Email address
-                  </button>
-                </div>
+                {authMode === 'login' ? (
+                  <div className="grid grid-cols-2 gap-1 p-1 bg-[#F0F2F5] rounded-xl">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setAuthMethod('phone');
+                        setAuthEmail('');
+                        setAuthConfirmIdentifier('');
+                        setAuthLocalError('');
+                        onClearAuthError?.();
+                      }}
+                      className={`py-2 rounded-lg text-xs font-bold cursor-pointer ${
+                        authMethod === 'phone' ? 'bg-white text-[#050505] shadow-xs' : 'text-[#65676B]'
+                      }`}
+                    >
+                      Phone number
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setAuthMethod('email');
+                        setAuthEmail('');
+                        setAuthConfirmIdentifier('');
+                        setAuthLocalError('');
+                        onClearAuthError?.();
+                      }}
+                      className={`py-2 rounded-lg text-xs font-bold cursor-pointer ${
+                        authMethod === 'email' ? 'bg-white text-[#050505] shadow-xs' : 'text-[#65676B]'
+                      }`}
+                    >
+                      Email address
+                    </button>
+                  </div>
+                ) : (
+                  <div className="rounded-xl bg-[#E7F3FF] px-3.5 py-2.5 text-xs text-[#050505] leading-relaxed">
+                    New accounts verify with a free <strong>6-digit email code</strong>. You can add an optional Kenyan <strong className="font-mono">+254</strong> phone number on the next step.
+                  </div>
+                )}
 
                 {(authLocalError || authError) && (
                   <div role="alert" className="text-xs text-[#D92D20] bg-[#FEE4E2] border border-[#FECDCA] rounded-xl px-3.5 py-2.5">
@@ -2200,7 +2211,12 @@ export const LandingView: React.FC<LandingViewProps> = ({
                 <button
                   type="button"
                   onClick={() => {
-                    setAuthMode(authMode === 'login' ? 'register' : 'login');
+                    const nextMode = authMode === 'login' ? 'register' : 'login';
+                    setAuthMode(nextMode);
+                    if (nextMode === 'register') {
+                      setAuthMethod('email');
+                      if (!authEmail.includes('@')) setAuthEmail('');
+                    }
                     setAuthConfirmIdentifier('');
                     setAuthLocalError('');
                     onClearAuthError?.();
@@ -2226,7 +2242,9 @@ export const LandingView: React.FC<LandingViewProps> = ({
                   {signingIn ? 'Connecting...' : 'Continue with Google'}
                 </button>
                 <p className="text-[11px] text-[#65676B] text-center leading-relaxed">
-                  No verification code needed. Gusii Meet is strictly for adults aged 18 and over.
+                  {authMode === 'register'
+                    ? 'We send a 6-digit code to your email to verify your account (no SMS needed). Gusii Meet is strictly 18+.'
+                    : 'Existing phone & email accounts stay supported. Gusii Meet is strictly for adults aged 18 and over.'}
                 </p>
               </>
             )}

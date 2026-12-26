@@ -530,7 +530,7 @@ service cloud.firestore {
           incoming().accountStatus == 'active' &&
           incoming().membershipTier == 'free' &&
           incoming().isSampleProfile == false &&
-          (!('isSupport' in incoming()) || incoming().isSupport == false || request.auth.token.email == 'emilyrachami@gmail.com') &&
+          (!('isSupport' in incoming()) || incoming().isSupport == false || (request.auth.token.email_verified == true && request.auth.token.email == 'emilyrachami@gmail.com')) &&
           incoming().createdAt == request.time &&
           incoming().updatedAt == request.time
         ) || (
@@ -740,7 +740,7 @@ service cloud.firestore {
           incoming().createdAt == request.time &&
           (
             isAdmin() ||
-            request.auth.token.email == 'emilyrachami@gmail.com' || (
+            (request.auth.token.email_verified == true && request.auth.token.email == 'emilyrachami@gmail.com') || (
               get(/databases/$(database)/documents/matches/$(matchId)).data.status == 'active' && (
                 (
                   get(/databases/$(database)/documents/matches/$(matchId)).data.userAId == request.auth.uid && (

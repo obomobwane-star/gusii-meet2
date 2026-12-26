@@ -8,6 +8,7 @@ import {
   computeAgeFromDob,
   extractPhoneFromAlias,
   isPhoneAliasEmail,
+  normalizeKenyanPhone,
   PET_TRAIT_OPTIONS,
   PRESET_PORTRAITS,
   SUPPORT_EMAIL,
@@ -136,6 +137,13 @@ export const OnboardingView: React.FC<OnboardingViewProps> = ({
 
   const handleFinish = async () => {
     if (!validateStep1() || !validateStep2() || !computedAge) return;
+
+    const rawPhone = phone.trim();
+    const normalizedPhone = rawPhone ? normalizeKenyanPhone(rawPhone) : null;
+    if (rawPhone && !normalizedPhone) {
+      setError('Enter a valid Kenyan phone number (e.g. 0712345678 or +254712345678), or leave it blank.');
+      return;
+    }
     
     setSaving(true);
     setError('');
@@ -165,7 +173,7 @@ export const OnboardingView: React.FC<OnboardingViewProps> = ({
       accountStatus: 'active',
       membershipTier: 'free',
       isSampleProfile: false,
-      ...(user.email?.toLowerCase() === SUPPORT_EMAIL.toLowerCase() ? { isSupport: true } : {}),
+      ...(user.emailVerified && user.email?.toLowerCase() === SUPPORT_EMAIL.toLowerCase() ? { isSupport: true } : {}),
     };
 
     try {
@@ -179,7 +187,7 @@ export const OnboardingView: React.FC<OnboardingViewProps> = ({
         userId: user.uid,
         email: (isPhoneAliasEmail(user.email) ? `${extractPhoneFromAlias(user.email)}@phone.local` : user.email || 'no-email@local.invalid').slice(0, 120),
         dateOfBirth,
-        ...(phone.trim() ? { phone: phone.trim().slice(0, 30) } : {}),
+        ...(normalizedPhone ? { phone: normalizedPhone } : {}),
         ...(emergencyContactName.trim()
           ? { emergencyContactName: emergencyContactName.trim().slice(0, 80) }
           : {}),
@@ -188,10 +196,10 @@ export const OnboardingView: React.FC<OnboardingViewProps> = ({
           : {}),
         updatedAt: serverTimestamp(),
       });
-      if (phone.trim() && /^[0-9+\s\-()]{7,30}$/.test(phone.trim())) {
+      if (normalizedPhone) {
         batch.set(doc(db, 'contactCards', user.uid), {
           userId: user.uid,
-          phone: phone.trim().slice(0, 30),
+          phone: normalizedPhone,
           updatedAt: serverTimestamp(),
         });
       }
@@ -407,6 +415,32 @@ export const OnboardingView: React.FC<OnboardingViewProps> = ({
               <div>
                 <label className="block text-sm font-semibold mb-1.5">About you (optional)</label>
                 <textarea rows={3} value={petBio} onChange={(e) => setPetBio(e.target.value)} maxLength={400} placeholder="Tell other members about yourself and the connection you are looking for." className="w-full px-3.5 py-2 text-sm bg-[#F0F2F5] border border-[#E4E6EB] rounded-lg resize-none" />
+              </div>
+              <div>
+                <label htmlFor="onboarding-kenyan-phone" className="block text-sm font-semibold mb-1.5">
+                  Kenyan phone number (optional, kept private)
+                </label>
+                <div className="flex items-center rounded-lg bg-[#F0F2F5] border border-[#E4E6EB] overflow-hidden focus-within:ring-2 focus-within:ring-[#1877F2]/30 focus-within:border-[#1877F2]">
+                  <span className="px-3 py-2.5 text-sm font-mono font-semibold text-[#65676B] border-r border-[#E4E6EB] bg-white/70 shrink-0">
+                    +254
+                  </span>
+                  <input
+                    id="onboarding-kenyan-phone"
+                    type="tel"
+                    inputMode="tel"
+                    value={phone}
+                    onChange={(e) => {
+                      setPhone(e.target.value);
+                      if (error) setError('');
+                    }}
+                    maxLength={20}
+                    placeholder="712 345 678"
+                    className="w-full px-3.5 py-2.5 text-sm bg-transparent focus:outline-none"
+                  />
+                </div>
+                <p className="text-xs text-[#65676B] mt-1">
+                  Never shown publicly. Only revealed when someone unlocks direct chat with you. No SMS charges.
+                </p>
               </div>
             </div>
           )}

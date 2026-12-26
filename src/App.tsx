@@ -31,9 +31,10 @@ import {
   testConnection,
 } from './firebase';
 import { AppView, Match, Profile } from './types';
-import { buildMatchId, identifierToAuthEmail, isPhoneIdentifier } from './constants';
+import { buildMatchId, identifierToAuthEmail, isPhoneAliasEmail, isPhoneIdentifier } from './constants';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { LandingView } from './components/LandingView';
+import { EmailOtpGate } from './components/EmailOtpGate';
 import { OnboardingView } from './components/OnboardingView';
 import { SwipeDeckView } from './components/SwipeDeckView';
 import { PhotoFeedView } from './components/PhotoFeedView';
@@ -52,6 +53,7 @@ export function AppContent() {
   const [profile, setProfile] = useState<Profile | null>(null);
   const [profileLoading, setProfileLoading] = useState(false);
   const [isAdmin, setIsAdmin] = useState(false);
+  const [otpVerified, setOtpVerified] = useState(false);
   const [signingIn, setSigningIn] = useState(false);
   const [authError, setAuthError] = useState('');
   const [activeView, setActiveView] = useState<AppView>('photos');
@@ -65,6 +67,7 @@ export function AppContent() {
     testConnection();
     const unsub = onAuthStateChanged(auth, async (nextUser) => {
       setUser(nextUser);
+      setOtpVerified(Boolean(nextUser?.emailVerified));
       if (!nextUser) {
         setProfile(null);
         setIsAdmin(false);
@@ -220,6 +223,7 @@ export function AppContent() {
 
   const handleSignOut = async () => {
     await signOut(auth);
+    setOtpVerified(false);
     setActiveView('photos');
     setFocusMatchId(null);
   };
@@ -332,6 +336,22 @@ export function AppContent() {
     );
   }
   if (!profile) {
+    const needsEmailOtp =
+      Boolean(user.email) &&
+      !isPhoneAliasEmail(user.email) &&
+      !user.emailVerified &&
+      !otpVerified;
+
+    if (needsEmailOtp) {
+      return (
+        <EmailOtpGate
+          user={user}
+          onVerified={() => setOtpVerified(true)}
+          onSignOut={handleSignOut}
+        />
+      );
+    }
+
     return (
       <OnboardingView
         user={user}
