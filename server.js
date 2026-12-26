@@ -814,6 +814,11 @@ app.post('/api/payments/stk', authenticate, async (req, res) => {
           throw new Error(check.error || 'Voucher discount changed; please try again.');
         }
 
+        const entitlementRef = paymentType === 'package'
+          ? db.collection('userEntitlements').doc(req.user.uid)
+          : null;
+        const entitlementSnap = entitlementRef ? await tx.get(entitlementRef) : null;
+        const existingEntitlement = entitlementSnap?.exists ? entitlementSnap.data() : {};
         tx.update(voucherRef, {
           usedCount: FieldValue.increment(1),
           updatedAt: FieldValue.serverTimestamp(),
@@ -882,9 +887,7 @@ app.post('/api/payments/stk', authenticate, async (req, res) => {
           });
         } else if (paymentType === 'package') {
           const pack = PACKAGES[packageId];
-          const entitlementRef = db.collection('userEntitlements').doc(req.user.uid);
-          const entitlementSnap = await tx.get(entitlementRef);
-          const existing = entitlementSnap.exists ? entitlementSnap.data() : {};
+          const existing = existingEntitlement;
           const nowTs = Timestamp.now();
           const currentExpiry = existing.expiresAt?.toDate?.() || new Date(0);
           const base = currentExpiry > nowTs.toDate() ? currentExpiry : nowTs.toDate();
@@ -1158,6 +1161,22 @@ app.post('/api/payments/callback', async (req, res) => {
 
       const paymentType = payment.paymentType || 'package';
 
+      const entitlementRef = paymentType === 'package'
+        ? db.collection('userEntitlements').doc(payment.userId)
+        : null;
+      const entitlementSnap = entitlementRef ? await tx.get(entitlementRef) : null;
+      const existingEntitlement = entitlementSnap?.exists ? entitlementSnap.data() : {};
+
+      let vSnap = null;
+      let rSnap = null;
+      let vRef = null;
+      let rRef = null;
+
+      if (payment.voucherCode) {
+        vRef = db.collection('vouchers').doc(String(payment.voucherCode));
+        rRef = vRef.collection('redemptions').doc(payment.userId);
+        [vSnap, rSnap] = await Promise.all([tx.get(vRef), tx.get(rRef)]);
+      }
       if (paymentType === 'chat_unlock' && payment.targetUserId) {
         const unlockId = `${payment.userId}_${payment.targetUserId}`;
         const unlockRef = db.collection('chatUnlocks').doc(unlockId);
@@ -1187,9 +1206,7 @@ app.post('/api/payments/callback', async (req, res) => {
           return;
         }
 
-        const entitlementRef = db.collection('userEntitlements').doc(payment.userId);
-        const entitlementSnap = await tx.get(entitlementRef);
-        const existing = entitlementSnap.exists ? entitlementSnap.data() : {};
+        const existing = existingEntitlement;
 
         const now = Timestamp.now();
         const currentExpiry = existing.expiresAt?.toDate?.() || new Date(0);
@@ -1223,9 +1240,6 @@ app.post('/api/payments/callback', async (req, res) => {
       }
 
       if (payment.voucherCode) {
-        const vRef = db.collection('vouchers').doc(String(payment.voucherCode));
-        const rRef = vRef.collection('redemptions').doc(payment.userId);
-        const [vSnap, rSnap] = await Promise.all([tx.get(vRef), tx.get(rRef)]);
         if (vSnap.exists && !rSnap.exists) {
           tx.update(vRef, {
             usedCount: FieldValue.increment(1),
