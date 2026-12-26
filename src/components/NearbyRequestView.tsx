@@ -406,14 +406,19 @@ export const NearbyRequestView: React.FC<NearbyRequestViewProps> = ({
       return;
     }
     try {
-      const unlockSnap = await getDoc(
-        doc(db, 'chatUnlocks', `${currentUserProfile.userId}_${resp.responderId}`)
+      const [unlockSnap, reverseUnlockSnap] = await Promise.all([
+        getDoc(doc(db, 'chatUnlocks', `${currentUserProfile.userId}_${resp.responderId}`)),
+        getDoc(doc(db, 'chatUnlocks', `${resp.responderId}_${currentUserProfile.userId}`)),
+      ]);
+
+      const hasActivePass = [unlockSnap, reverseUnlockSnap].some(
+        (snap) =>
+          snap.exists() &&
+          snap.data().status === 'active' &&
+          snap.data().expiresAt?.toMillis?.() > Date.now()
       );
-      if (
-        unlockSnap.exists() &&
-        unlockSnap.data().status === 'active' &&
-        unlockSnap.data().expiresAt?.toMillis?.() > Date.now()
-      ) {
+
+      if (hasActivePass) {
         onOpenChat();
         return;
       }

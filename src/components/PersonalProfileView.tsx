@@ -334,10 +334,11 @@ export const PersonalProfileView: React.FC<PersonalProfileViewProps> = ({
         }
       } else {
         const matchId = buildMatchId(currentUserProfile.userId, targetUserId);
-        const [mSnap, sSnap, uSnap] = await Promise.all([
+        const [mSnap, sSnap, uSnap, reverseUSnap] = await Promise.all([
           getDoc(doc(db, 'matches', matchId)),
           getDoc(doc(db, 'swipes', `${currentUserProfile.userId}_${targetUserId}`)),
           getDoc(doc(db, 'chatUnlocks', `${currentUserProfile.userId}_${targetUserId}`)),
+          getDoc(doc(db, 'chatUnlocks', `${targetUserId}_${currentUserProfile.userId}`)),
         ]);
         setExistingMatch(mSnap.exists() ? (mSnap.data() as Match) : null);
         setAlreadyLikedMember(
@@ -350,7 +351,8 @@ export const PersonalProfileView: React.FC<PersonalProfileViewProps> = ({
           isAdmin ||
           Boolean(currentUserProfile.isSupport) ||
           targetIsSupport ||
-          (uSnap.exists() && isUnlockActive(uSnap.data() as { status: string; expiresAt?: Timestamp }));
+                    (uSnap.exists() && isUnlockActive(uSnap.data() as { status: string; expiresAt?: Timestamp })) ||
+          (reverseUSnap.exists() && isUnlockActive(reverseUSnap.data() as { status: string; expiresAt?: Timestamp }));
         setChatUnlocked(unlocked);
         if (unlocked) {
           try {

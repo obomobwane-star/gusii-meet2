@@ -360,9 +360,15 @@ service cloud.firestore {
     }
 
     function hasActiveChatPass(senderUid, targetUid) {
-      return exists(/databases/$(database)/documents/chatUnlocks/$(senderUid + '_' + targetUid)) &&
+      return (
+        exists(/databases/$(database)/documents/chatUnlocks/$(senderUid + '_' + targetUid)) &&
         get(/databases/$(database)/documents/chatUnlocks/$(senderUid + '_' + targetUid)).data.status == 'active' &&
-        get(/databases/$(database)/documents/chatUnlocks/$(senderUid + '_' + targetUid)).data.expiresAt > request.time;
+        get(/databases/$(database)/documents/chatUnlocks/$(senderUid + '_' + targetUid)).data.expiresAt > request.time
+      ) || (
+        exists(/databases/$(database)/documents/chatUnlocks/$(targetUid + '_' + senderUid)) &&
+        get(/databases/$(database)/documents/chatUnlocks/$(targetUid + '_' + senderUid)).data.status == 'active' &&
+        get(/databases/$(database)/documents/chatUnlocks/$(targetUid + '_' + senderUid)).data.expiresAt > request.time
+      );
     }
 
     function isValidReport(data) {

@@ -304,22 +304,57 @@ export const MatchesChatView: React.FC<MatchesChatViewProps> = ({
     bottomRef.current?.scrollIntoView({ behavior: 'smooth' });
   }, [messages.length]);
 
-  // Listen to current user's 24-hour chat unlock passes
+  // Listen to active chat passes where this user is either participant.
   useEffect(() => {
     const uid = currentUserProfile.userId;
-    const unsub = onSnapshot(
-      query(collection(db, 'chatUnlocks'), where('buyerId', '==', uid), limit(50)),
+    let buyerUnlocks: ChatUnlock[] = [];
+    let targetUnlocks: ChatUnlock[] = [];
+
+    const publishUnlocks = () => {
+      const next: Record<string, ChatUnlock> = {};
+
+      [...buyerUnlocks, ...targetUnlocks].forEach((data) => {
+        const otherUserId = data.buyerId === uid ? data.targetUserId : data.buyerId;
+        next[otherUserId] = data;
+      });
+
+      setMyUnlocks(next);
+    };
+
+    const buyerQuery = query(
+      collection(db, 'chatUnlocks'),
+      where('buyerId', '==', uid),
+      limit(50)
+    );
+
+    const targetQuery = query(
+      collection(db, 'chatUnlocks'),
+      where('targetUserId', '==', uid),
+      limit(50)
+    );
+
+    const unsubBuyer = onSnapshot(
+      buyerQuery,
       (snap) => {
-        const next: Record<string, ChatUnlock> = {};
-        snap.docs.forEach((d) => {
-          const data = d.data() as ChatUnlock;
-          next[data.targetUserId] = data;
-        });
-        setMyUnlocks(next);
+        buyerUnlocks = snap.docs.map((d) => d.data() as ChatUnlock);
+        publishUnlocks();
       },
       (err) => handleFirestoreError(err, OperationType.LIST, 'chatUnlocks')
     );
-    return unsub;
+
+    const unsubTarget = onSnapshot(
+      targetQuery,
+      (snap) => {
+        targetUnlocks = snap.docs.map((d) => d.data() as ChatUnlock);
+        publishUnlocks();
+      },
+      (err) => handleFirestoreError(err, OperationType.LIST, 'chatUnlocks')
+    );
+
+    return () => {
+      unsubBuyer();
+      unsubTarget();
+    };
   }, [currentUserProfile.userId]);
 
   const getPartner = (m: Match) => {

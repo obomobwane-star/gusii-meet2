@@ -336,8 +336,20 @@ export const ChatUnlockModal: React.FC<ChatUnlockModalProps> = ({
       }
 
       if (result?.alreadyActive) {
-        const unlockSnap = await getDoc(doc(db, 'chatUnlocks', `${buyer.userId}_${target.userId}`));
-        if (unlockSnap.exists()) onUnlocked(unlockSnap.data() as ChatUnlock);
+        if (result.unlock) {
+          onUnlocked(result.unlock as ChatUnlock);
+        } else {
+          const [unlockSnap, reverseUnlockSnap] = await Promise.all([
+            getDoc(doc(db, 'chatUnlocks', `${buyer.userId}_${target.userId}`)),
+            getDoc(doc(db, 'chatUnlocks', `${target.userId}_${buyer.userId}`)),
+          ]);
+          const existingUnlock = unlockSnap.exists()
+            ? unlockSnap
+            : reverseUnlockSnap;
+          if (existingUnlock.exists()) {
+            onUnlocked(existingUnlock.data() as ChatUnlock);
+          }
+        }
         setSubmitting(false);
         onClose();
         return;

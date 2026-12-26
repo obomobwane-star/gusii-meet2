@@ -698,29 +698,38 @@ app.post('/api/payments/stk', authenticate, async (req, res) => {
         return res.status(400).json({ error: 'Select a valid member profile to unlock.' });
       }
 
-      const [targetSnap, unlockSnap] = await Promise.all([
+      const [targetSnap, unlockSnap, reverseUnlockSnap] = await Promise.all([
         db.collection('profiles').doc(cleanTargetId).get(),
         db.collection('chatUnlocks').doc(`${req.user.uid}_${cleanTargetId}`).get(),
+        db.collection('chatUnlocks').doc(`${cleanTargetId}_${req.user.uid}`).get(),
       ]);
 
       if (!targetSnap.exists) {
         return res.status(404).json({ error: 'Member profile not found.' });
       }
 
-      if (unlockSnap.exists && unlockSnap.data()?.status === 'revoked') {
-        return res.status(403).json({ error: 'This chat pass was flagged by admin review. Contact support.' });
-      }
+      const forwardUnlock = unlockSnap.exists ? unlockSnap.data() : null;
+      const reverseUnlock = reverseUnlockSnap.exists ? reverseUnlockSnap.data() : null;
+      const activeExistingUnlock = [forwardUnlock, reverseUnlock].find(
+        (item) =>
+          item?.status === 'active' &&
+          item?.expiresAt?.toDate?.() > new Date()
+      );
 
-      if (
-        unlockSnap.exists &&
-        unlockSnap.data()?.status === 'active' &&
-        unlockSnap.data()?.expiresAt?.toDate?.() > new Date()
-      ) {
+      if (activeExistingUnlock) {
         return res.json({
           success: true,
           alreadyActive: true,
-          message: 'Your 24-hour chat pass with this member is already active.',
+          unlock: activeExistingUnlock,
+          message: 'A 24-hour chat pass with this member is already active for both participants.',
         });
+      }
+
+      if (
+        forwardUnlock?.status === 'revoked' ||
+        reverseUnlock?.status === 'revoked'
+      ) {
+        return res.status(403).json({ error: 'This chat pass was flagged by admin review. Contact support.' });
       }
 
       targetProfile = targetSnap.data();
@@ -1284,13 +1293,15 @@ app.post('/api/unlocks', authenticate, async (req, res) => {
     }
 
     const unlockRef = db.collection('chatUnlocks').doc(`${buyerId}_${targetId}`);
+    const reverseUnlockRef = db.collection('chatUnlocks').doc(`${targetId}_${buyerId}`);
     const entitlementRef = db.collection('userEntitlements').doc(buyerId);
     const buyerRef = db.collection('profiles').doc(buyerId);
     const targetRef = db.collection('profiles').doc(targetId);
 
     const result = await db.runTransaction(async (tx) => {
-      const [unlockSnap, entitlementSnap, buyerSnap, targetSnap] = await Promise.all([
+      const [unlockSnap, reverseUnlockSnap, entitlementSnap, buyerSnap, targetSnap] = await Promise.all([
         tx.get(unlockRef),
+        tx.get(reverseUnlockRef),
         tx.get(entitlementRef),
         tx.get(buyerRef),
         tx.get(targetRef),
@@ -1304,12 +1315,23 @@ app.post('/api/unlocks', authenticate, async (req, res) => {
 
       if (!entitlement) throw new Error('Purchase an unlock package via M-Pesa Till STK Push first.');
 
-      const activeUnlock =
-        unlockSnap.exists &&
-        unlockSnap.data().status === 'active' &&
-        unlockSnap.data().expiresAt?.toDate?.() > new Date();
+      const activeUnlock = [unlockSnap, reverseUnlockSnap].find(
+        (snap) =>
+          snap.exists &&
+          snap.data()?.status === 'active' &&
+          snap.data()?.expiresAt?.toDate?.() > new Date()
+      );
 
-      if (activeUnlock) return unlockSnap.data();
+      if (activeUnlock) return activeUnlock.data();
+
+      if (!entitlement) throw new Error('Purchase an unlock package via M-Pesa Till STK Push first.');
+
+      if (
+        (unlockSnap.exists && unlockSnap.data()?.status === 'revoked') ||
+        (reverseUnlockSnap.exists && reverseUnlockSnap.data()?.status === 'revoked')
+      ) {
+        throw new Error('This chat pass was flagged by admin review. Contact support.');
+      }
 
       const unlimited =
         entitlement.unlimited === true &&
