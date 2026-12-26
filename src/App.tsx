@@ -8,7 +8,7 @@ import {
   sendPasswordResetEmail,
   type User,
 } from "firebase/auth";
-import { doc, getDoc, serverTimestamp, updateDoc } from 'firebase/firestore';
+import { doc, getDoc, serverTimestamp, setDoc, updateDoc } from 'firebase/firestore';
 import {
   Home,
   Flame,
@@ -31,6 +31,7 @@ import {
   testConnection,
 } from './firebase';
 import { AppView, Match, Profile } from './types';
+import { buildMatchId, identifierToAuthEmail, isPhoneIdentifier } from './constants';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { LandingView } from './components/LandingView';
 import { OnboardingView } from './components/OnboardingView';
@@ -156,28 +157,38 @@ export function AppContent() {
     }
   };
 
-  const handleEmailAuth = async (email: string, password: string, mode: 'register' | 'login') => {
+  const handleEmailAuth = async (identifier: string, password: string, mode: 'register' | 'login') => {
     setSigningIn(true);
     setAuthError('');
+    const usingPhone = isPhoneIdentifier(identifier);
+    const resolvedEmail = identifierToAuthEmail(identifier);
     try {
       if (mode === 'register') {
-        await createUserWithEmailAndPassword(auth, email.trim(), password);
+        await createUserWithEmailAndPassword(auth, resolvedEmail, password);
       } else {
-        await signInWithEmailAndPassword(auth, email.trim(), password);
+        await signInWithEmailAndPassword(auth, resolvedEmail, password);
       }
     } catch (err: unknown) {
       const code = (err as { code?: string })?.code || '';
       const messages: Record<string, string> = {
-        'auth/email-already-in-use': 'This email already has an account. Please log in.',
-        'auth/invalid-email': 'Please enter a valid email address.',
+        'auth/email-already-in-use': usingPhone
+          ? 'This phone number already has an account. Please log in.'
+          : 'This email already has an account. Please log in.',
+        'auth/invalid-email': usingPhone
+          ? 'Please enter a valid phone number (letters or digits).'
+          : 'Please enter a valid email address.',
         'auth/weak-password': 'Use a password with at least 6 characters.',
-        'auth/invalid-credential': 'Incorrect email or password.',
+        'auth/invalid-credential': usingPhone
+          ? 'Incorrect phone number or password.'
+          : 'Incorrect email or password.',
         'auth/user-not-found': 'No account found. Please create an account.',
-        'auth/wrong-password': 'Incorrect email or password.',
+        'auth/wrong-password': usingPhone
+          ? 'Incorrect phone number or password.'
+          : 'Incorrect email or password.',
         'auth/too-many-requests': 'Too many attempts. Please try again later.',
-        'auth/operation-not-allowed': 'Email/password sign-in is not enabled in Firebase yet.'
+        'auth/operation-not-allowed': 'Email/password sign-in is not enabled in Firebase yet.',
       };
-      setAuthError(messages[code] || (err instanceof Error ? err.message : 'Email sign-in failed.'));
+      setAuthError(messages[code] || (err instanceof Error ? err.message : 'Sign-in failed.'));
     } finally {
       setSigningIn(false);
     }
@@ -219,6 +230,9 @@ export function AppContent() {
   };
 
   const handleOpenMemberProfile = (userId: string) => {
+    if (window.location.pathname === '/admin') {
+      window.history.replaceState(null, '', '/');
+    }
     if (userId === profile?.userId) {
       setViewingUserId(null);
       setActiveView('profile');
@@ -229,6 +243,41 @@ export function AppContent() {
     }
     setViewingUserId(userId);
     setActiveView('member_profile');
+  };
+
+  const handleAdminChatMember = async (target: Profile) => {
+    if (!profile || !isAdmin || target.userId === profile.userId) return;
+    if (window.location.pathname === '/admin') {
+      window.history.replaceState(null, '', '/');
+    }
+    const matchId = buildMatchId(profile.userId, target.userId);
+    try {
+      const existing = await getDoc(doc(db, 'matches', matchId));
+      if (!existing.exists()) {
+        const isA = profile.userId < target.userId;
+        const userA = isA ? profile : target;
+        const userB = isA ? target : profile;
+        await setDoc(doc(db, 'matches', matchId), {
+          matchId,
+          userAId: userA.userId,
+          userBId: userB.userId,
+          userAName: userA.displayName.slice(0, 60),
+          userBName: userB.displayName.slice(0, 60),
+          userAPhoto: userA.primaryPhotoUrl.slice(0, 1000),
+          userBPhoto: userB.primaryPhotoUrl.slice(0, 1000),
+          userAPet: `${userA.petName} · ${userA.petBreed}`.slice(0, 80),
+          userBPet: `${userB.petName} · ${userB.petBreed}`.slice(0, 80),
+          lastMessage: `Admin opened chat with ${target.displayName}`,
+          lastMessageAt: serverTimestamp(),
+          status: 'active',
+          createdAt: serverTimestamp(),
+        });
+      }
+      setFocusMatchId(matchId);
+      setActiveView('matches');
+    } catch (err) {
+      handleFirestoreError(err, OperationType.WRITE, `matches/${matchId}`);
+    }
   };
 
   if (!authReady || profileLoading) {
@@ -274,7 +323,11 @@ export function AppContent() {
 
     return (
       <div className="min-h-screen bg-[#F0F2F5]">
-        <AdminPanelView adminUid={user.uid} />
+        <AdminPanelView
+          adminUid={user.uid}
+          onOpenMemberProfile={handleOpenMemberProfile}
+          onChatMember={handleAdminChatMember}
+        />
       </div>
     );
   }
@@ -364,7 +417,7 @@ export function AppContent() {
                   setSearchQuery(e.target.value);
                   if (activeView !== 'photos') setActiveView('photos');
                 }}
-                placeholder="Search Kisii, breeds..."
+                placeholder="Search people, Kisii, breeds..."
                 className="w-full bg-transparent text-xs text-[#050505] placeholder-[#65676B] focus:outline-none"
               />
             </div>
@@ -398,8 +451,20 @@ export function AppContent() {
             })}
           </nav>
 
-          {/* Zone 3: Notifications Bell + Profile / Verify CTA */}
+          {/* Zone 3: Services (mobile), Notifications Bell + Profile / Verify CTA */}
           <div className="flex items-center gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={() => setActiveView('services')}
+              aria-label="Open Services"
+              className={`md:hidden p-2 min-h-[40px] min-w-[40px] rounded-full flex items-center justify-center cursor-pointer transition-colors ${
+                activeView === 'services'
+                  ? 'bg-[#E7F3FF] text-[#1877F2]'
+                  : 'bg-[#F0F2F5] text-[#050505] hover:bg-[#E4E6EB]'
+              }`}
+            >
+              <CreditCard className="w-4 h-4" />
+            </button>
             <NotificationsMenu
               currentUserProfile={profile}
               onNavigate={(view) => setActiveView(view)}
@@ -453,6 +518,7 @@ export function AppContent() {
         {activeView === 'nearby' && (
           <NearbyRequestView
             currentUserProfile={profile}
+            isAdmin={isAdmin}
             onViewProfile={handleOpenMemberProfile}
             onOpenChat={() => setActiveView('matches')}
           />
@@ -511,7 +577,11 @@ export function AppContent() {
           />
         )}
         {activeView === 'admin' && isAdmin && (
-          <AdminPanelView adminUid={user.uid} />
+          <AdminPanelView
+            adminUid={user.uid}
+            onOpenMemberProfile={handleOpenMemberProfile}
+            onChatMember={handleAdminChatMember}
+          />
         )}
       </main>
 

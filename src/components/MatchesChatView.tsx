@@ -65,6 +65,7 @@ export const MatchesChatView: React.FC<MatchesChatViewProps> = ({
   const [myUnlocks, setMyUnlocks] = useState<Record<string, ChatUnlock>>({});
   const [partnerPhone, setPartnerPhone] = useState<string>('');
   const [partnerPresence, setPartnerPresence] = useState<Record<string, Profile['lastActiveAt']>>({});
+  const [supportIds, setSupportIds] = useState<Record<string, boolean>>({});
   const [unlockModalOpen, setUnlockModalOpen] = useState(false);
 
   const [showPlaydateForm, setShowPlaydateForm] = useState(false);
@@ -152,20 +153,24 @@ export const MatchesChatView: React.FC<MatchesChatViewProps> = ({
         try {
           const snap = await getDoc(doc(db, 'profiles', pid));
           if (snap.exists()) {
-            return [pid, (snap.data() as Profile).lastActiveAt] as const;
+            const pdata = snap.data() as Profile;
+            return [pid, pdata.lastActiveAt, Boolean(pdata.isSupport)] as const;
           }
         } catch {
           // ignore transient fetch errors
         }
-        return [pid, undefined] as const;
+        return [pid, undefined, false] as const;
       })
     ).then((entries) => {
       if (!active) return;
       const next: Record<string, Profile['lastActiveAt']> = {};
-      entries.forEach(([pid, ts]) => {
+      const nextSup: Record<string, boolean> = {};
+      entries.forEach(([pid, ts, isSup]) => {
         next[pid] = ts;
+        if (isSup) nextSup[pid] = true;
       });
       setPartnerPresence(next);
+      setSupportIds(nextSup);
     });
     return () => {
       active = false;
@@ -328,7 +333,7 @@ export const MatchesChatView: React.FC<MatchesChatViewProps> = ({
   };
 
   const canChatWithPartner = (partnerId: string): boolean => {
-    if (isAdmin) return true;
+    if (isAdmin || currentUserProfile.isSupport || supportIds[partnerId]) return true;
     return isUnlockActive(myUnlocks[partnerId]);
   };
 
@@ -339,7 +344,7 @@ export const MatchesChatView: React.FC<MatchesChatViewProps> = ({
       : selectedMatch.userAId
     : null;
   const selectedUnlocked = selectedPartnerId
-    ? isAdmin || isUnlockActive(myUnlocks[selectedPartnerId])
+    ? isAdmin || Boolean(currentUserProfile.isSupport) || Boolean(supportIds[selectedPartnerId]) || isUnlockActive(myUnlocks[selectedPartnerId])
     : false;
 
   useEffect(() => {
@@ -664,10 +669,13 @@ export const MatchesChatView: React.FC<MatchesChatViewProps> = ({
                     </div>
                     <div className="min-w-0 flex-1">
                       <div className="flex items-center justify-between gap-2">
-                        <p className="text-sm font-bold text-[#050505] truncate">
-                          {partner.name}
+                        <p className="text-sm font-bold text-[#050505] truncate flex items-center gap-1.5">
+                          <span className="truncate">{partner.name}</span>
+                          {supportIds[partner.id] && (
+                            <span className="text-[10px] font-bold text-[#1877F2] shrink-0">Support</span>
+                          )}
                         </p>
-                        {!isAdmin && (
+                        {!isAdmin && !supportIds[partner.id] && !currentUserProfile.isSupport && (
                           isUnlockActive(myUnlocks[partner.id]) ? (
                             <span className="text-[10px] font-bold text-[#15803D] bg-[#DCFCE7] px-1.5 py-0.5 rounded shrink-0">
                               Open

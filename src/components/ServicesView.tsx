@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { ProfilePackages } from './ProfilePackages';
-import { Check, Smartphone, ShieldCheck, X, Receipt, Send } from 'lucide-react';
+import { Check, Smartphone, ShieldCheck, Ticket, X, Receipt, Send } from 'lucide-react';
 import {
   collection,
   doc,
@@ -38,6 +38,16 @@ export const ServicesView: React.FC<ServicesViewProps> = ({ currentUserProfile }
   const [submitting, setSubmitting] = useState(false);
   const [checkoutMessage, setCheckoutMessage] = useState('');
   const [checkoutError, setCheckoutError] = useState('');
+  const [voucherInput, setVoucherInput] = useState('');
+  const [appliedVoucher, setAppliedVoucher] = useState<{
+    code: string;
+    originalAmountKes: number;
+    discountKes: number;
+    finalAmountKes: number;
+    isFree: boolean;
+  } | null>(null);
+  const [validatingVoucher, setValidatingVoucher] = useState(false);
+  const [voucherError, setVoucherError] = useState('');
   const [toast, setToast] = useState('');
 
   const loadData = async () => {
@@ -110,14 +120,71 @@ export const ServicesView: React.FC<ServicesViewProps> = ({ currentUserProfile }
     categoryFilter === 'all' ? true : s.category === categoryFilter
   );
 
+  const handleApplyVoucher = async () => {
+    if (!selectedService) return;
+    const cleanCode = voucherInput.trim().toUpperCase().replace(/\s+/g, '');
+    setVoucherError('');
+    if (!cleanCode) {
+      setVoucherError('Enter a voucher code first.');
+      return;
+    }
+    const user = auth.currentUser;
+    if (!user) {
+      setVoucherError('Please sign in again before applying a voucher.');
+      return;
+    }
+    setValidatingVoucher(true);
+    try {
+      const token = await user.getIdToken();
+      const baseUrl = (import.meta.env.VITE_API_BASE_URL || '').replace(/\/$/, '');
+      const res = await fetch(`${baseUrl}/api/vouchers/validate`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify({ code: cleanCode, serviceId: selectedService.serviceId }),
+      });
+      const ct = res.headers.get('content-type') || '';
+      const data = ct.includes('application/json') ? await res.json() : null;
+      if (!res.ok) {
+        setAppliedVoucher(null);
+        setVoucherError(data?.error || 'Voucher code could not be applied.');
+        return;
+      }
+      setAppliedVoucher({
+        code: data.code,
+        originalAmountKes: data.originalAmountKes,
+        discountKes: data.discountKes,
+        finalAmountKes: data.finalAmountKes,
+        isFree: Boolean(data.isFree),
+      });
+    } catch (err) {
+      setAppliedVoucher(null);
+      setVoucherError(err instanceof Error ? err.message : 'Voucher validation failed.');
+    } finally {
+      setValidatingVoucher(false);
+    }
+  };
+
+  const resetCheckoutModal = () => {
+    setSelectedService(null);
+    setCheckoutError('');
+    setCheckoutMessage('');
+    setVoucherInput('');
+    setAppliedVoucher(null);
+    setVoucherError('');
+  };
+
   const handleCheckout = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!selectedService || submitting) return;
     setCheckoutError('');
     setCheckoutMessage('');
 
+    const isFreeVoucher = Boolean(appliedVoucher?.isFree && appliedVoucher.finalAmountKes === 0);
     const cleanPhone = normalizePhone(mpesaPhone);
-    if (!/^254[17]\d{8}$/.test(cleanPhone)) {
+    if (!isFreeVoucher && !/^254[17]\d{8}$/.test(cleanPhone)) {
       setCheckoutError('Enter a valid Kenyan M-Pesa number (e.g. 0712345678 or 254712345678).');
       return;
     }
@@ -129,7 +196,11 @@ export const ServicesView: React.FC<ServicesViewProps> = ({ currentUserProfile }
     }
 
     setSubmitting(true);
-    setCheckoutMessage(`Sending STK Push to Till ${MPESA_TILL_NUMBER}...`);
+    setCheckoutMessage(
+      isFreeVoucher
+        ? `Redeeming voucher ${appliedVoucher?.code}...`
+        : `Sending STK Push to Till ${MPESA_TILL_NUMBER}...`
+    );
 
     try {
       const token = await user.getIdToken();
@@ -142,7 +213,8 @@ export const ServicesView: React.FC<ServicesViewProps> = ({ currentUserProfile }
         },
         body: JSON.stringify({
           serviceId: selectedService.serviceId,
-          phone: cleanPhone,
+          ...(isFreeVoucher ? {} : { phone: cleanPhone }),
+          voucherCode: appliedVoucher?.code,
           notes: notes.trim() || undefined,
         }),
       });
@@ -154,8 +226,18 @@ export const ServicesView: React.FC<ServicesViewProps> = ({ currentUserProfile }
         throw new Error(
           result?.error ||
             result?.message ||
-            'M-Pesa STK Push service is not reachable right now.'
+            'Payment service is not reachable right now.'
         );
+      }
+
+      if (result?.redeemedFree) {
+        setSubmitting(false);
+        resetCheckoutModal();
+        setMpesaPhone('');
+        setNotes('');
+        setToast(result.message || `Voucher ${appliedVoucher?.code} redeemed!`);
+        await loadData();
+        return;
       }
 
       if (result?.paymentId) {
@@ -170,7 +252,7 @@ export const ServicesView: React.FC<ServicesViewProps> = ({ currentUserProfile }
     } catch (err) {
       setSubmitting(false);
       setCheckoutMessage('');
-      setCheckoutError(err instanceof Error ? err.message : 'Could not send M-Pesa STK Push.');
+      setCheckoutError(err instanceof Error ? err.message : 'Could not complete payment.');
     }
   };
 
@@ -270,10 +352,13 @@ export const ServicesView: React.FC<ServicesViewProps> = ({ currentUserProfile }
                   setSelectedService(srv);
                   setCheckoutError('');
                   setCheckoutMessage('');
+                  setVoucherInput('');
+                  setAppliedVoucher(null);
+                  setVoucherError('');
                 }}
                 className="w-full py-2.5 px-4 text-sm font-semibold rounded-lg bg-[#15803D] text-white hover:bg-[#166534] transition-colors cursor-pointer"
               >
-                Pay via M-Pesa Till
+                Choose & pay
               </button>
             </article>
           ))}
@@ -313,7 +398,9 @@ export const ServicesView: React.FC<ServicesViewProps> = ({ currentUserProfile }
                     </td>
                     <td className="px-6 py-3 font-semibold text-[#050505]">{pay.serviceName}</td>
                     <td className="px-6 py-3 text-xs text-[#65676B]">
-                      M-Pesa Till STK
+                      {pay.paymentMethod === 'voucher'
+                        ? `Voucher${pay.voucherCode ? ` (${pay.voucherCode})` : ''}`
+                        : `M-Pesa Till STK${pay.voucherCode ? ` + ${pay.voucherCode}` : ''}`}
                     </td>
                     <td className="px-6 py-3 text-xs font-semibold capitalize">
                       <span
@@ -339,114 +426,173 @@ export const ServicesView: React.FC<ServicesViewProps> = ({ currentUserProfile }
         )}
       </section>
 
-      {/* M-Pesa Till STK Push Checkout Modal */}
-      {selectedService && (
-        <div className="fixed inset-0 z-50 bg-black/50 backdrop-blur-xs flex items-center justify-center p-4">
-          <div className="bg-white border border-[#E4E6EB] rounded-2xl max-w-md w-full p-6 shadow-xl">
-            <div className="flex items-start justify-between gap-4 mb-5">
-              <div>
-                <h3 className="font-display text-2xl font-bold text-[#050505]">
-                  {selectedService.name}
-                </h3>
-                <p className="text-sm text-[#65676B] tabular-nums">
-                  Total due: <strong className="text-[#050505]">{formatMoney(selectedService.priceCents, 'KES')}</strong> (KES)
-                </p>
+      {/* M-Pesa Till STK Push / Voucher Checkout Modal */}
+      {selectedService && (() => {
+        const baseKes = Math.max(0, Math.round(selectedService.priceCents / 100));
+        const finalKes = appliedVoucher ? appliedVoucher.finalAmountKes : baseKes;
+        const isFreeVoucher = Boolean(appliedVoucher?.isFree && finalKes === 0);
+        return (
+          <div className="fixed inset-0 z-50 bg-black/50 backdrop-blur-xs flex items-center justify-center p-4">
+            <div className="bg-white border border-[#E4E6EB] rounded-2xl max-w-md w-full p-6 shadow-xl">
+              <div className="flex items-start justify-between gap-4 mb-5">
+                <div>
+                  <h3 className="font-display text-2xl font-bold text-[#050505]">
+                    {selectedService.name}
+                  </h3>
+                  <p className="text-sm text-[#65676B] tabular-nums">
+                    Total due:{' '}
+                    <strong className="text-[#050505]">KSh {finalKes.toLocaleString('en-KE')}</strong>
+                    {appliedVoucher && (
+                      <span className="ml-2 text-xs text-[#15803D] font-semibold">
+                        (saved KSh {appliedVoucher.discountKes.toLocaleString('en-KE')})
+                      </span>
+                    )}
+                  </p>
+                </div>
+                <button
+                  onClick={resetCheckoutModal}
+                  className="p-2 rounded-full text-[#65676B] hover:bg-[#F0F2F5] cursor-pointer"
+                  aria-label="Close checkout"
+                >
+                  <X className="w-4 h-4" />
+                </button>
               </div>
-              <button
-                onClick={() => {
-                  setSelectedService(null);
-                  setCheckoutError('');
-                  setCheckoutMessage('');
-                }}
-                className="p-2 rounded-full text-[#65676B] hover:bg-[#F0F2F5] cursor-pointer"
-                aria-label="Close checkout"
-              >
-                <X className="w-4 h-4" />
-              </button>
+
+              <form onSubmit={handleCheckout} className="space-y-4">
+                {/* Voucher Code Input */}
+                <div className="space-y-1.5">
+                  <label className="text-xs font-semibold text-[#050505] flex items-center gap-1.5">
+                    <Ticket className="w-3.5 h-3.5 text-[#1877F2]" />
+                    Voucher code (optional)
+                  </label>
+                  <div className="flex gap-2">
+                    <input
+                      type="text"
+                      value={voucherInput}
+                      onChange={(e) => setVoucherInput(e.target.value.toUpperCase().replace(/[^A-Z0-9_-]/g, ''))}
+                      maxLength={32}
+                      disabled={submitting || Boolean(appliedVoucher)}
+                      placeholder="e.g. GUSII-AB12CD"
+                      className="flex-1 px-3 py-2 text-sm font-mono uppercase bg-[#F0F2F5] border border-[#E4E6EB] rounded-lg disabled:opacity-60"
+                    />
+                    {appliedVoucher ? (
+                      <button
+                        type="button"
+                        disabled={submitting}
+                        onClick={() => {
+                          setAppliedVoucher(null);
+                          setVoucherInput('');
+                          setVoucherError('');
+                        }}
+                        className="px-3 py-2 text-xs font-semibold border border-[#E4E6EB] rounded-lg text-[#65676B] hover:bg-[#F0F2F5] cursor-pointer"
+                      >
+                        Remove
+                      </button>
+                    ) : (
+                      <button
+                        type="button"
+                        disabled={validatingVoucher || submitting}
+                        onClick={handleApplyVoucher}
+                        className="px-4 py-2 text-xs font-bold rounded-lg bg-[#1877F2] text-white hover:bg-[#166FE5] disabled:opacity-50 cursor-pointer"
+                      >
+                        {validatingVoucher ? 'Checking...' : 'Apply'}
+                      </button>
+                    )}
+                  </div>
+                  {voucherError && <p className="text-xs text-[#E41E3F]">{voucherError}</p>}
+                  {appliedVoucher && (
+                    <p className="text-xs text-[#15803D] font-medium">
+                      Voucher {appliedVoucher.code} applied! {isFreeVoucher ? 'No payment required.' : `KSh ${appliedVoucher.discountKes.toLocaleString('en-KE')} discount applied.`}
+                    </p>
+                  )}
+                </div>
+
+                {!isFreeVoucher && (
+                  <>
+                    <div className="flex items-start gap-2.5 p-3 rounded-lg bg-[#DCFCE7]/70 border border-[#15803D]/25 text-xs text-[#050505]">
+                      <Smartphone className="w-4 h-4 text-[#15803D] shrink-0 mt-0.5" />
+                      <span>
+                        <strong>M-Pesa Buy Goods Till STK Push.</strong> Till <strong className="font-mono">{MPESA_TILL_NUMBER}</strong> ({MPESA_BUSINESS_NAME}). Enter your phone number to receive the instant M-Pesa PIN prompt.
+                      </span>
+                    </div>
+
+                    <div>
+                      <label className="block text-sm font-semibold text-[#050505] mb-1.5">
+                        M-Pesa phone number
+                      </label>
+                      <input
+                        type="tel"
+                        required
+                        inputMode="tel"
+                        value={mpesaPhone}
+                        onChange={(e) => setMpesaPhone(e.target.value)}
+                        maxLength={16}
+                        placeholder="0712345678 or 254712345678"
+                        disabled={submitting}
+                        className="w-full px-3.5 py-2.5 text-sm bg-[#F0F2F5] border border-[#E4E6EB] rounded-lg focus:outline-none focus:ring-2 focus:ring-[#15803D]/30 disabled:opacity-60"
+                      />
+                    </div>
+                  </>
+                )}
+
+                <div>
+                  <label className="block text-sm font-semibold text-[#050505] mb-1.5">
+                    Booking note / preferred date & location (optional)
+                  </label>
+                  <textarea
+                    rows={2}
+                    value={notes}
+                    onChange={(e) => setNotes(e.target.value)}
+                    maxLength={300}
+                    disabled={submitting}
+                    placeholder="e.g., Requesting Saturday morning Milimani Garden Cafe session in Kisii"
+                    className="w-full px-3.5 py-2 text-sm bg-[#F0F2F5] border border-[#E4E6EB] rounded-lg text-[#050505] resize-none focus:outline-none focus:ring-2 focus:ring-[#1877F2]/30 disabled:opacity-60"
+                  />
+                </div>
+
+                <div className="flex items-start gap-2 text-[11px] text-[#65676B]">
+                  <ShieldCheck className="w-4 h-4 text-[#1877F2] shrink-0 mt-0.5" />
+                  <span>All voucher discounts and M-Pesa payments are verified securely on the server.</span>
+                </div>
+
+                {checkoutMessage && (
+                  <p role="status" className="text-xs font-medium text-[#15803D] bg-[#DCFCE7] px-3 py-2 rounded-lg">
+                    {checkoutMessage}
+                  </p>
+                )}
+
+                {checkoutError && (
+                  <p role="alert" className="text-xs text-[#E41E3F] bg-[#FEE4E2] px-3 py-2 rounded-lg">
+                    {checkoutError}
+                  </p>
+                )}
+
+                <div className="flex items-center justify-end gap-3 pt-2">
+                  <button
+                    type="button"
+                    onClick={resetCheckoutModal}
+                    className="px-4 py-2 text-sm font-semibold text-[#65676B] hover:text-[#050505] cursor-pointer"
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={submitting}
+                    className="inline-flex items-center gap-2 px-5 py-2.5 text-sm font-semibold rounded-lg bg-[#15803D] text-white hover:bg-[#166534] disabled:opacity-50 cursor-pointer"
+                  >
+                    {isFreeVoucher ? <Ticket className="w-4 h-4" /> : <Send className="w-4 h-4" />}
+                    {submitting
+                      ? isFreeVoucher ? 'Redeeming...' : 'Waiting for PIN...'
+                      : isFreeVoucher
+                        ? 'Redeem voucher'
+                        : `Send STK Push · KSh ${finalKes.toLocaleString('en-KE')}`}
+                  </button>
+                </div>
+              </form>
             </div>
-
-            <form onSubmit={handleCheckout} className="space-y-4">
-              <div className="flex items-start gap-2.5 p-3 rounded-lg bg-[#DCFCE7]/70 border border-[#15803D]/25 text-xs text-[#050505]">
-                <Smartphone className="w-4 h-4 text-[#15803D] shrink-0 mt-0.5" />
-                <span>
-                  <strong>M-Pesa Buy Goods Till STK Push Only.</strong> Till <strong className="font-mono">{MPESA_TILL_NUMBER}</strong> ({MPESA_BUSINESS_NAME}). Enter your phone number to receive the instant M-Pesa PIN prompt.
-                </span>
-              </div>
-
-              <div>
-                <label className="block text-sm font-semibold text-[#050505] mb-1.5">
-                  M-Pesa phone number
-                </label>
-                <input
-                  type="tel"
-                  required
-                  inputMode="tel"
-                  value={mpesaPhone}
-                  onChange={(e) => setMpesaPhone(e.target.value)}
-                  maxLength={16}
-                  placeholder="0712345678 or 254712345678"
-                  disabled={submitting}
-                  className="w-full px-3.5 py-2.5 text-sm bg-[#F0F2F5] border border-[#E4E6EB] rounded-lg focus:outline-none focus:ring-2 focus:ring-[#15803D]/30 disabled:opacity-60"
-                />
-              </div>
-
-              <div>
-                <label className="block text-sm font-semibold text-[#050505] mb-1.5">
-                  Booking note / preferred date & location (optional)
-                </label>
-                <textarea
-                  rows={2}
-                  value={notes}
-                  onChange={(e) => setNotes(e.target.value)}
-                  maxLength={300}
-                  disabled={submitting}
-                  placeholder="e.g., Requesting Saturday morning Milimani Garden Cafe session in Kisii"
-                  className="w-full px-3.5 py-2 text-sm bg-[#F0F2F5] border border-[#E4E6EB] rounded-lg text-[#050505] resize-none focus:outline-none focus:ring-2 focus:ring-[#1877F2]/30 disabled:opacity-60"
-                />
-              </div>
-
-              <div className="flex items-start gap-2 text-[11px] text-[#65676B]">
-                <ShieldCheck className="w-4 h-4 text-[#1877F2] shrink-0 mt-0.5" />
-                <span>No cards or bank transfers accepted. Confirmation happens automatically after you enter your M-Pesa PIN.</span>
-              </div>
-
-              {checkoutMessage && (
-                <p role="status" className="text-xs font-medium text-[#15803D] bg-[#DCFCE7] px-3 py-2 rounded-lg">
-                  {checkoutMessage}
-                </p>
-              )}
-
-              {checkoutError && (
-                <p role="alert" className="text-xs text-[#E41E3F] bg-[#FEE4E2] px-3 py-2 rounded-lg">
-                  {checkoutError}
-                </p>
-              )}
-
-              <div className="flex items-center justify-end gap-3 pt-2">
-                <button
-                  type="button"
-                  onClick={() => {
-                    setSelectedService(null);
-                    setCheckoutError('');
-                    setCheckoutMessage('');
-                  }}
-                  className="px-4 py-2 text-sm font-semibold text-[#65676B] hover:text-[#050505] cursor-pointer"
-                >
-                  Cancel
-                </button>
-                <button
-                  type="submit"
-                  disabled={submitting}
-                  className="inline-flex items-center gap-2 px-5 py-2.5 text-sm font-semibold rounded-lg bg-[#15803D] text-white hover:bg-[#166534] disabled:opacity-50 cursor-pointer"
-                >
-                  <Send className="w-4 h-4" />
-                  {submitting ? 'Waiting for PIN...' : `Send STK Push · ${formatMoney(selectedService.priceCents)}`}
-                </button>
-              </div>
-            </form>
           </div>
-        </div>
-      )}
+        );
+      })()}
     </div>
   );
 };

@@ -4,7 +4,14 @@ import { doc, serverTimestamp, writeBatch } from 'firebase/firestore';
 import { Check } from 'lucide-react';
 import { db, handleFirestoreError, OperationType } from '../firebase';
 import { Gender, LookingFor, PetSpecies, Profile } from '../types';
-import { computeAgeFromDob, PET_TRAIT_OPTIONS, PRESET_PORTRAITS } from '../constants';
+import {
+  computeAgeFromDob,
+  extractPhoneFromAlias,
+  isPhoneAliasEmail,
+  PET_TRAIT_OPTIONS,
+  PRESET_PORTRAITS,
+  SUPPORT_EMAIL,
+} from '../constants';
 import { SafeImage } from './SafeImage';
 import { GalleryMediaPicker } from './GalleryMediaPicker';
 import { findPhoneLeakError } from '../lib/phoneGuard';
@@ -49,7 +56,7 @@ export const OnboardingView: React.FC<OnboardingViewProps> = ({
   const [petVaccinated] = useState(true);
 
   // Step 3: Private Safety Contact
-  const [phone, setPhone] = useState('');
+  const [phone, setPhone] = useState(() => extractPhoneFromAlias(user.email));
   const [emergencyContactName, setEmergencyContactName] = useState('');
   const [emergencyContactPhone, setEmergencyContactPhone] = useState('');
   const [photoPromise, setPhotoPromise] = useState(false);
@@ -158,6 +165,7 @@ export const OnboardingView: React.FC<OnboardingViewProps> = ({
       accountStatus: 'active',
       membershipTier: 'free',
       isSampleProfile: false,
+      ...(user.email?.toLowerCase() === SUPPORT_EMAIL.toLowerCase() ? { isSupport: true } : {}),
     };
 
     try {
@@ -169,7 +177,7 @@ export const OnboardingView: React.FC<OnboardingViewProps> = ({
       });
       batch.set(doc(db, 'userPrivate', user.uid), {
         userId: user.uid,
-        email: (user.email || 'no-email@local.invalid').slice(0, 120),
+        email: (isPhoneAliasEmail(user.email) ? `${extractPhoneFromAlias(user.email)}@phone.local` : user.email || 'no-email@local.invalid').slice(0, 120),
         dateOfBirth,
         ...(phone.trim() ? { phone: phone.trim().slice(0, 30) } : {}),
         ...(emergencyContactName.trim()

@@ -47,6 +47,7 @@ app.use(
     },
   })
 );
+
 app.use((req, res, next) => {
   if (req.path === '/api/verify/scan-id') return next();
   return express.json({ limit: '1mb' })(req, res, next);
@@ -80,17 +81,52 @@ const RESOLVED_CALLBACK_URL = (
 const RESOLVED_DATABASE_ID =
   process.env.FIRESTORE_DATABASE_ID || firebaseAppletConfig.firestoreDatabaseId || '(default)';
 
+// Load Firebase credentials from an environment variable or a private secret file.
+// On Render, add the file under Settings -> Environment -> Secret Files.
+function getFirebaseServiceAccountRaw() {
+  const fromEnvironment = String(process.env.FIREBASE_SERVICE_ACCOUNT_JSON || '').trim();
+  if (fromEnvironment) return fromEnvironment;
+
+  const configuredFile = String(process.env.FIREBASE_SERVICE_ACCOUNT_FILE || '').trim();
+  const candidatePaths = [
+    ...(configuredFile
+      ? [path.isAbsolute(configuredFile) ? configuredFile : path.resolve(__dirname, configuredFile)]
+      : []),
+    '/etc/secrets/firebase-service-account.json',
+    path.join(__dirname, 'firebase-service-account.json'),
+  ];
+
+  for (const filePath of candidatePaths) {
+    try {
+      if (fs.existsSync(filePath) && fs.statSync(filePath).isFile()) {
+        const contents = fs.readFileSync(filePath, 'utf8').trim();
+        if (contents) {
+          console.log(`Firebase service account loaded from file: ${filePath}`);
+          return contents;
+        }
+      }
+    } catch (err) {
+      console.warn(`Could not read Firebase service account file (${filePath}):`, err.message);
+    }
+  }
+
+  return '';
+}
+
 const required = [
-  'FIREBASE_SERVICE_ACCOUNT_JSON',
   'DARAJA_CONSUMER_KEY',
   'DARAJA_CONSUMER_SECRET',
   'MPESA_PASSKEY',
 ];
 
+const firebaseServiceAccountRaw = getFirebaseServiceAccountRaw();
+
 const missing = [
   ...required.filter((key) => !process.env[key]),
+  ...(!firebaseServiceAccountRaw ? ['FIREBASE_SERVICE_ACCOUNT_JSON'] : []),
   ...(RESOLVED_CALLBACK_URL ? [] : ['MPESA_CALLBACK_URL']),
 ];
+
 if (missing.length) {
   console.warn('Missing server environment variables:', missing.join(', '));
 }
@@ -105,8 +141,10 @@ function normalizePem(pem) {
     .replace(/\\n/g, '\n')
     .replace(/\r/g, '')
     .trim();
+
   const begin = '-----BEGIN PRIVATE KEY-----';
   const end = '-----END PRIVATE KEY-----';
+
   if (key.includes(begin) && key.includes(end) && !key.includes(`${begin}\n`)) {
     const body = key
       .slice(key.indexOf(begin) + begin.length, key.indexOf(end))
@@ -114,12 +152,15 @@ function normalizePem(pem) {
     const wrapped = body.match(/.{1,64}/g)?.join('\n') || body;
     key = `${begin}\n${wrapped}\n${end}\n`;
   }
+
   return key;
 }
 
 function parseServiceAccount(raw) {
   if (!raw || !String(raw).trim()) return { account: null, status: 'missing', diag: null };
+
   const original = String(raw).trim();
+
   const diag = {
     length: original.length,
     startsWithBrace: original.startsWith('{'),
@@ -158,6 +199,7 @@ function parseServiceAccount(raw) {
   } catch {
     // ignore
   }
+
   try {
     if (value.includes('%7B') || value.includes('%22')) {
       candidates.push(decodeURIComponent(value));
@@ -168,10 +210,12 @@ function parseServiceAccount(raw) {
 
   const tryExtract = (input) => {
     let parsed = JSON.parse(input);
+
     // Handle double-encoded JSON string
     if (typeof parsed === 'string') {
       parsed = JSON.parse(parsed);
     }
+
     if (
       parsed &&
       typeof parsed === 'object' &&
@@ -182,10 +226,12 @@ function parseServiceAccount(raw) {
       parsed.private_key = normalizePem(parsed.private_key);
       return parsed;
     }
+
     return null;
   };
 
   let lastReason = 'unknown';
+
   for (const candidate of candidates) {
     try {
       const account = tryExtract(candidate);
@@ -196,16 +242,24 @@ function parseServiceAccount(raw) {
     }
   }
 
-  return { account: null, status: 'invalid_json', diag: { ...diag, valid: false, reason: lastReason } };
+  return {
+    account: null,
+    status: 'invalid_json',
+    diag: { ...diag, valid: false, reason: lastReason },
+  };
 }
 
 {
-  const parsed = parseServiceAccount(process.env.FIREBASE_SERVICE_ACCOUNT_JSON);
+  const parsed = parseServiceAccount(firebaseServiceAccountRaw);
   serviceAccount = parsed.account;
   firebaseAdminStatus = parsed.status;
   firebaseAdminDiag = parsed.diag;
+
   if (firebaseAdminStatus === 'invalid_json') {
-    console.error('FIREBASE_SERVICE_ACCOUNT_JSON could not be parsed. Diagnostics:', JSON.stringify(firebaseAdminDiag));
+    console.error(
+      'FIREBASE_SERVICE_ACCOUNT_JSON could not be parsed. Diagnostics:',
+      JSON.stringify(firebaseAdminDiag)
+    );
   }
 }
 
@@ -266,7 +320,9 @@ function normalizePhone(value) {
   let phone = String(value || '').replace(/\D/g, '');
   if (phone.startsWith('0')) phone = '254' + phone.slice(1);
   if (phone.startsWith('7') || phone.startsWith('1')) phone = '254' + phone;
-  if (!/^254[17]\d{8}$/.test(phone)) throw new Error('Enter a valid Kenyan M-Pesa number (e.g. 0712345678).');
+  if (!/^254[17]\d{8}$/.test(phone)) {
+    throw new Error('Enter a valid Kenyan M-Pesa number (e.g. 0712345678).');
+  }
   return phone;
 }
 
@@ -281,6 +337,7 @@ function timestamp() {
     second: '2-digit',
     hourCycle: 'h23',
   }).formatToParts(new Date());
+
   const v = Object.fromEntries(parts.map((p) => [p.type, p.value]));
   return `${v.year}${v.month}${v.day}${v.hour}${v.minute}${v.second}`;
 }
@@ -288,10 +345,15 @@ function timestamp() {
 async function authenticate(req, res, next) {
   try {
     const header = req.headers.authorization || '';
-    if (!header.startsWith('Bearer ')) return res.status(401).json({ error: 'Sign in is required.' });
+
+    if (!header.startsWith('Bearer ')) {
+      return res.status(401).json({ error: 'Sign in is required.' });
+    }
+
     if (!getApps().length) {
       return res.status(503).json({ error: 'Firebase Auth verifier is not configured yet.' });
     }
+
     req.user = await getAuth().verifyIdToken(header.slice(7));
     next();
   } catch {
@@ -303,6 +365,7 @@ async function darajaToken() {
   if (!process.env.DARAJA_CONSUMER_KEY || !process.env.DARAJA_CONSUMER_SECRET) {
     throw new Error('DARAJA_CONSUMER_KEY and DARAJA_CONSUMER_SECRET are not set on the server.');
   }
+
   const credentials = Buffer.from(
     `${process.env.DARAJA_CONSUMER_KEY}:${process.env.DARAJA_CONSUMER_SECRET}`
   ).toString('base64');
@@ -310,13 +373,16 @@ async function darajaToken() {
   const response = await fetch(DARAJA_URLS.oauth, {
     headers: { Authorization: `Basic ${credentials}` },
   });
+
   const text = await response.text();
   let data = null;
+
   try {
     data = JSON.parse(text);
   } catch {
     data = null;
   }
+
   if (!response.ok || !data?.access_token) {
     throw new Error(
       data?.errorMessage ||
@@ -324,6 +390,7 @@ async function darajaToken() {
         `Safaricom Daraja OAuth rejected the credentials (HTTP ${response.status}).`
     );
   }
+
   return data;
 }
 
@@ -368,12 +435,15 @@ app.post('/api/payments/test-oauth', authenticate, async (req, res) => {
     if (!isAdminUser) {
       return res.status(403).json({ error: 'Admin access is required to test Daraja auth.' });
     }
+
     if (!process.env.DARAJA_CONSUMER_KEY || !process.env.DARAJA_CONSUMER_SECRET) {
       return res.status(503).json({
         error: 'Set DARAJA_CONSUMER_KEY and DARAJA_CONSUMER_SECRET in server secrets first.',
       });
     }
+
     const tokenData = await darajaToken();
+
     res.json({
       ok: true,
       environment: 'production',
@@ -402,6 +472,7 @@ app.post('/api/payments/test-stk', authenticate, async (req, res) => {
     if (!process.env.DARAJA_CONSUMER_SECRET) darajaMissing.push('DARAJA_CONSUMER_SECRET');
     if (!process.env.MPESA_PASSKEY) darajaMissing.push('MPESA_PASSKEY');
     if (!RESOLVED_CALLBACK_URL) darajaMissing.push('MPESA_CALLBACK_URL');
+
     if (darajaMissing.length) {
       return res.status(503).json({
         error: `Missing Daraja secrets: ${darajaMissing.join(', ')}.`,
@@ -433,6 +504,7 @@ app.post('/api/payments/test-stk', authenticate, async (req, res) => {
 
     const text = await response.text();
     let result = null;
+
     try {
       result = JSON.parse(text);
     } catch {
@@ -465,23 +537,147 @@ app.post('/api/payments/test-stk', authenticate, async (req, res) => {
   }
 });
 
-app.post('/api/payments/stk', authenticate, async (req, res) => {
+function normalizeVoucherCode(raw) {
+  return String(raw || '')
+    .trim()
+    .toUpperCase()
+    .replace(/\s+/g, '');
+}
+
+function evaluateVoucher(voucher, { scope, amountKes, alreadyRedeemed }) {
+  if (!voucher || voucher.active !== true) {
+    return { valid: false, error: 'This voucher code is inactive or does not exist.' };
+  }
+  const expiresDate = voucher.expiresAt?.toDate ? voucher.expiresAt.toDate() : null;
+  if (expiresDate && expiresDate.getTime() <= Date.now()) {
+    return { valid: false, error: 'This voucher code has expired.' };
+  }
+  const maxUses = Number(voucher.maxUses || 0);
+  const usedCount = Number(voucher.usedCount || 0);
+  if (maxUses > 0 && usedCount >= maxUses) {
+    return { valid: false, error: 'This voucher has reached its maximum redemptions.' };
+  }
+  if (alreadyRedeemed) {
+    return { valid: false, error: 'You have already used this voucher code.' };
+  }
+  const voucherScope = String(voucher.appliesTo || 'all');
+  if (voucherScope !== 'all' && voucherScope !== scope) {
+    const scopeLabels = {
+      chat_unlock: '24h chat unlocks',
+      service: 'services',
+      package: 'unlock packages',
+    };
+    return {
+      valid: false,
+      error: `This voucher only applies to ${scopeLabels[voucherScope] || voucherScope}.`,
+    };
+  }
+  const cleanOriginal = Math.max(0, Math.round(Number(amountKes || 0)));
+  const type = String(voucher.discountType || 'fixed_kes');
+  const val = Math.max(0, Number(voucher.discountValue || 0));
+  let discountKes = 0;
+  if (type === 'free_unlock') {
+    discountKes = cleanOriginal;
+  } else if (type === 'percent') {
+    discountKes = Math.min(cleanOriginal, Math.round((cleanOriginal * Math.min(100, val)) / 100));
+  } else {
+    discountKes = Math.min(cleanOriginal, Math.round(val));
+  }
+  const finalAmountKes = Math.max(0, cleanOriginal - discountKes);
+  return {
+    valid: true,
+    code: String(voucher.code || voucher.voucherId || ''),
+    discountType: type,
+    discountValue: val,
+    description: String(voucher.description || ''),
+    originalAmountKes: cleanOriginal,
+    discountKes,
+    finalAmountKes,
+    isFree: finalAmountKes === 0,
+  };
+}
+
+app.post('/api/vouchers/validate', authenticate, async (req, res) => {
   try {
-    if (!isDarajaConfigured()) {
-      const missingList = getMissingEnvNames();
-      const extraHint =
-        !db && firebaseAdminStatus === 'invalid_json'
-          ? ' (FIREBASE_SERVICE_ACCOUNT_JSON is present in Secrets but is not valid service account JSON—paste the entire JSON object or base64 string.)'
-          : !db
-            ? ' Add FIREBASE_SERVICE_ACCOUNT_JSON in Settings → Secrets to enable full checkout & auto-unlocks. To test a live KSh 1 prompt right now, use Admin → Settings → Send Test STK (KSh 1).'
-            : '';
+    if (!db) {
       return res.status(503).json({
-        error: `M-Pesa Till STK Push is missing server secrets: ${missingList.join(', ')}.${extraHint}`,
+        error: 'Voucher validation requires server Firebase credentials (FIREBASE_SERVICE_ACCOUNT_JSON).',
       });
     }
+    const code = normalizeVoucherCode(req.body?.code);
+    if (!/^[A-Z0-9_-]{4,32}$/.test(code)) {
+      return res.status(400).json({ error: 'Enter a valid voucher code (4–32 letters or numbers).' });
+    }
 
+    const { packageId, serviceId } = req.body || {};
+    let scope = 'chat_unlock';
+    let originalAmountKes = CHAT_UNLOCK_KES;
+
+    if (packageId === 'chat_unlock') {
+      scope = 'chat_unlock';
+      originalAmountKes = CHAT_UNLOCK_KES;
+    } else if (serviceId) {
+      const cleanServiceId = String(serviceId).trim();
+      const srvSnap = await db.collection('services').doc(cleanServiceId).get();
+      if (!srvSnap.exists || srvSnap.data()?.active !== true) {
+        return res.status(404).json({ error: 'Selected service is not active.' });
+      }
+      scope = 'service';
+      originalAmountKes = Math.max(0, Math.round(Number(srvSnap.data()?.priceCents || 0) / 100));
+    } else if (packageId && PACKAGES[packageId]) {
+      scope = 'package';
+      originalAmountKes = PACKAGES[packageId].amount;
+    } else {
+      return res.status(400).json({ error: 'Select a valid service or package before applying a voucher.' });
+    }
+
+    const voucherRef = db.collection('vouchers').doc(code);
+    const [voucherSnap, redemptionSnap] = await Promise.all([
+      voucherRef.get(),
+      voucherRef.collection('redemptions').doc(req.user.uid).get(),
+    ]);
+
+    if (!voucherSnap.exists) {
+      return res.status(404).json({ error: 'Voucher code not found. Double-check the spelling.' });
+    }
+
+    const evaluation = evaluateVoucher(voucherSnap.data(), {
+      scope,
+      amountKes: originalAmountKes,
+      alreadyRedeemed: redemptionSnap.exists,
+    });
+
+    if (!evaluation.valid) {
+      return res.status(400).json({ error: evaluation.error });
+    }
+
+    return res.json(evaluation);
+  } catch (error) {
+    console.error('Voucher validation error:', error);
+    return res.status(500).json({ error: error.message || 'Could not validate voucher code.' });
+  }
+});
+
+app.post('/api/payments/stk', authenticate, async (req, res) => {
+  try {
     const { packageId, serviceId, targetUserId, notes } = req.body || {};
-    const phone = normalizePhone(req.body?.phone);
+    const voucherCodeRaw = req.body?.voucherCode;
+    const cleanVoucherCode = voucherCodeRaw ? normalizeVoucherCode(voucherCodeRaw) : '';
+
+    if (cleanVoucherCode && !/^[A-Z0-9_-]{4,32}$/.test(cleanVoucherCode)) {
+      return res.status(400).json({ error: 'Invalid voucher code format.' });
+    }
+
+    if (!db) {
+      const missingList = getMissingEnvNames();
+      const extraHint =
+        firebaseAdminStatus === 'invalid_json'
+          ? ' (FIREBASE_SERVICE_ACCOUNT_JSON is present in Secrets but is not valid service account JSON—paste the entire JSON object or base64 string.)'
+          : ' Add FIREBASE_SERVICE_ACCOUNT_JSON in Settings → Secrets to enable full checkout & auto-unlocks. To test a live KSh 1 prompt right now, use Admin → Settings → Send Test STK (KSh 1).';
+      return res.status(503).json({
+        error: `Payment backend is missing server secrets: ${missingList.join(', ')}.${extraHint}`,
+      });
+    }
 
     const profileSnap = await db.collection('profiles').doc(req.user.uid).get();
     if (!profileSnap.exists) return res.status(404).json({ error: 'Your profile was not found.' });
@@ -493,22 +689,28 @@ app.post('/api/payments/stk', authenticate, async (req, res) => {
     let resolvedServiceId = '';
     let accountRef = 'GUSIIMEET';
     let targetProfile = null;
+    let selectedServiceData = null;
 
     if (packageId === 'chat_unlock') {
       const cleanTargetId = String(targetUserId || '').trim();
+
       if (!cleanTargetId || cleanTargetId === req.user.uid) {
         return res.status(400).json({ error: 'Select a valid member profile to unlock.' });
       }
+
       const [targetSnap, unlockSnap] = await Promise.all([
         db.collection('profiles').doc(cleanTargetId).get(),
         db.collection('chatUnlocks').doc(`${req.user.uid}_${cleanTargetId}`).get(),
       ]);
+
       if (!targetSnap.exists) {
         return res.status(404).json({ error: 'Member profile not found.' });
       }
+
       if (unlockSnap.exists && unlockSnap.data()?.status === 'revoked') {
         return res.status(403).json({ error: 'This chat pass was flagged by admin review. Contact support.' });
       }
+
       if (
         unlockSnap.exists &&
         unlockSnap.data()?.status === 'active' &&
@@ -520,6 +722,7 @@ app.post('/api/payments/stk', authenticate, async (req, res) => {
           message: 'Your 24-hour chat pass with this member is already active.',
         });
       }
+
       targetProfile = targetSnap.data();
       paymentType = 'chat_unlock';
       serviceName = `24h Chat Pass - ${String(targetProfile.displayName || 'Member').slice(0, 40)}`;
@@ -529,14 +732,19 @@ app.post('/api/payments/stk', authenticate, async (req, res) => {
     } else if (serviceId) {
       const cleanServiceId = String(serviceId).trim();
       const srvSnap = await db.collection('services').doc(cleanServiceId).get();
+
       if (!srvSnap.exists || srvSnap.data()?.active !== true) {
         return res.status(404).json({ error: 'Selected service is not active.' });
       }
+
       const srv = srvSnap.data();
+      selectedServiceData = srv;
       amountKes = Math.round(Number(srv.priceCents || 0) / 100);
+
       if (!Number.isFinite(amountKes) || amountKes < 1) {
         return res.status(400).json({ error: 'Invalid service price.' });
       }
+
       paymentType = 'service';
       serviceName = String(srv.name || 'Service').slice(0, 80);
       resolvedServiceId = cleanServiceId;
@@ -544,15 +752,198 @@ app.post('/api/payments/stk', authenticate, async (req, res) => {
     } else {
       const pack = PACKAGES[packageId];
       if (!pack) return res.status(400).json({ error: 'Invalid payment selection.' });
+
       if (pack.ladies && profile.gender !== 'woman') {
         return res.status(403).json({ error: 'This package is only available to female accounts.' });
       }
+
       paymentType = 'package';
       serviceName = pack.name;
       resolvedServiceId = packageId;
       amountKes = pack.amount;
       accountRef = `GUSIIMEET-${String(packageId).toUpperCase().slice(0, 10)}`;
     }
+
+    const originalAmountKes = amountKes;
+    let discountKes = 0;
+    let appliedVoucher = null;
+
+    if (cleanVoucherCode) {
+      const voucherRef = db.collection('vouchers').doc(cleanVoucherCode);
+      const [voucherSnap, redemptionSnap] = await Promise.all([
+        voucherRef.get(),
+        voucherRef.collection('redemptions').doc(req.user.uid).get(),
+      ]);
+      if (!voucherSnap.exists) {
+        return res.status(404).json({ error: 'Voucher code not found.' });
+      }
+      const evaluation = evaluateVoucher(voucherSnap.data(), {
+        scope: paymentType,
+        amountKes: originalAmountKes,
+        alreadyRedeemed: redemptionSnap.exists,
+      });
+      if (!evaluation.valid) {
+        return res.status(400).json({ error: evaluation.error });
+      }
+      appliedVoucher = evaluation;
+      discountKes = evaluation.discountKes;
+      amountKes = evaluation.finalAmountKes;
+    }
+
+    // 100% Voucher redemption — unlock immediately without requiring Daraja STK Push
+    if (appliedVoucher && amountKes === 0) {
+      const paymentRef = db.collection('payments').doc();
+      const voucherRef = db.collection('vouchers').doc(appliedVoucher.code);
+      const redemptionRef = voucherRef.collection('redemptions').doc(req.user.uid);
+      const voucherReceipt = `VCH-${appliedVoucher.code.replace(/[^A-Z0-9]/g, '').slice(0, 8)}-${paymentRef.id.slice(0, 5).toUpperCase()}`.slice(0, 32);
+
+      await db.runTransaction(async (tx) => {
+        const [freshVoucher, freshRedemption] = await Promise.all([
+          tx.get(voucherRef),
+          tx.get(redemptionRef),
+        ]);
+        if (!freshVoucher.exists) {
+          throw new Error('Voucher code is no longer available.');
+        }
+        const check = evaluateVoucher(freshVoucher.data(), {
+          scope: paymentType,
+          amountKes: originalAmountKes,
+          alreadyRedeemed: freshRedemption.exists,
+        });
+        if (!check.valid || check.finalAmountKes !== 0) {
+          throw new Error(check.error || 'Voucher discount changed; please try again.');
+        }
+
+        tx.update(voucherRef, {
+          usedCount: FieldValue.increment(1),
+          updatedAt: FieldValue.serverTimestamp(),
+        });
+        tx.set(redemptionRef, {
+          userId: req.user.uid,
+          code: appliedVoucher.code,
+          paymentId: paymentRef.id,
+          discountKes,
+          redeemedAt: FieldValue.serverTimestamp(),
+        });
+
+        tx.set(paymentRef, {
+          paymentId: paymentRef.id,
+          userId: req.user.uid,
+          userDisplayName: String(profile.displayName || 'Member').slice(0, 60),
+          paymentType,
+          ...(paymentType === 'package' ? { packageId } : {}),
+          ...(paymentType === 'chat_unlock'
+            ? {
+                targetUserId: String(targetUserId).trim(),
+                targetName: String(targetProfile.displayName || 'Member').slice(0, 60),
+                targetPhoto: String(targetProfile.primaryPhotoUrl || '').slice(0, 1000),
+              }
+            : {}),
+          serviceId: resolvedServiceId,
+          serviceName,
+          amountKes: 0,
+          amountCents: 0,
+          originalAmountKes,
+          discountKes,
+          voucherCode: appliedVoucher.code,
+          currency: 'KES',
+          paymentMethod: 'voucher',
+          mpesaPhone: 'VOUCHER',
+          mpesaReceipt: voucherReceipt,
+          referenceCode: voucherReceipt,
+          status: 'completed',
+          notes: `Redeemed with voucher ${appliedVoucher.code}${notes ? ` · ${String(notes).trim().slice(0, 180)}` : ''}`,
+          paidAmountKes: 0,
+          paidAt: FieldValue.serverTimestamp(),
+          createdAt: FieldValue.serverTimestamp(),
+          updatedAt: FieldValue.serverTimestamp(),
+        });
+
+        if (paymentType === 'chat_unlock' && targetProfile) {
+          const cleanTargetId = String(targetUserId).trim();
+          const unlockId = `${req.user.uid}_${cleanTargetId}`;
+          const unlockRef = db.collection('chatUnlocks').doc(unlockId);
+          const expiresAt = Timestamp.fromDate(new Date(Date.now() + 24 * 60 * 60 * 1000));
+          tx.set(unlockRef, {
+            unlockId,
+            buyerId: req.user.uid,
+            buyerName: String(profile.displayName || 'Member').slice(0, 60),
+            targetUserId: cleanTargetId,
+            targetName: String(targetProfile.displayName || 'Member').slice(0, 60),
+            targetPhoto: String(targetProfile.primaryPhotoUrl || '').slice(0, 1000),
+            amountKes: 0,
+            currency: 'KES',
+            mpesaPhone: 'VOUCHER',
+            mpesaReceipt: voucherReceipt,
+            status: 'active',
+            adminNote: `Unlocked via voucher ${appliedVoucher.code}`,
+            createdAt: FieldValue.serverTimestamp(),
+            expiresAt,
+          });
+        } else if (paymentType === 'package') {
+          const pack = PACKAGES[packageId];
+          const entitlementRef = db.collection('userEntitlements').doc(req.user.uid);
+          const entitlementSnap = await tx.get(entitlementRef);
+          const existing = entitlementSnap.exists ? entitlementSnap.data() : {};
+          const nowTs = Timestamp.now();
+          const currentExpiry = existing.expiresAt?.toDate?.() || new Date(0);
+          const base = currentExpiry > nowTs.toDate() ? currentExpiry : nowTs.toDate();
+          const expiresAt =
+            pack.type === 'unlimited'
+              ? Timestamp.fromDate(new Date(base.getTime() + pack.days * 86400000))
+              : existing.expiresAt || null;
+          tx.set(
+            entitlementRef,
+            {
+              userId: req.user.uid,
+              packageId,
+              packageName: pack.name,
+              unlimited: pack.type === 'unlimited',
+              remainingUnlocks:
+                pack.type === 'credits'
+                  ? Number(existing.remainingUnlocks || 0) + pack.credits
+                  : null,
+              expiresAt,
+              ladiesMatching: Boolean(pack.ladies),
+              lastPaymentId: paymentRef.id,
+              lastMpesaReceipt: voucherReceipt,
+              lastMpesaPhone: 'VOUCHER',
+              updatedAt: FieldValue.serverTimestamp(),
+            },
+            { merge: true }
+          );
+        } else if (paymentType === 'service' && selectedServiceData) {
+          const lowerName = String(selectedServiceData.name || '').toLowerCase();
+          if (selectedServiceData.category === 'membership' || lowerName.includes('plus') || lowerName.includes('priority')) {
+            tx.update(db.collection('profiles').doc(req.user.uid), {
+              membershipTier: lowerName.includes('priority') || lowerName.includes('vvip') ? 'priority' : 'plus',
+              updatedAt: FieldValue.serverTimestamp(),
+            });
+          }
+        }
+      });
+
+      return res.json({
+        success: true,
+        redeemedFree: true,
+        paymentId: paymentRef.id,
+        voucherCode: appliedVoucher.code,
+        voucherReceipt,
+        originalAmountKes,
+        discountKes,
+        finalAmountKes: 0,
+        message: `Voucher ${appliedVoucher.code} redeemed! ${serviceName} is now active.`,
+      });
+    }
+
+    if (!isDarajaConfigured()) {
+      const missingList = getMissingEnvNames();
+      return res.status(503).json({
+        error: `M-Pesa Till STK Push is missing server secrets: ${missingList.join(', ')}.`,
+      });
+    }
+
+    const phone = normalizePhone(req.body?.phone);
 
     const paymentRef = db.collection('payments').doc();
     const now = timestamp();
@@ -575,6 +966,13 @@ app.post('/api/payments/stk', authenticate, async (req, res) => {
       serviceName,
       amountKes,
       amountCents: amountKes * 100,
+      ...(appliedVoucher
+        ? {
+            voucherCode: appliedVoucher.code,
+            originalAmountKes,
+            discountKes,
+          }
+        : {}),
       currency: 'KES',
       paymentMethod: 'mpesa',
       tillNumber: TILL_NUMBER,
@@ -587,6 +985,7 @@ app.post('/api/payments/stk', authenticate, async (req, res) => {
     });
 
     const { access_token: token } = await darajaToken();
+
     const response = await fetch(DARAJA_URLS.stkPush, {
       method: 'POST',
       headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
@@ -606,12 +1005,14 @@ app.post('/api/payments/stk', authenticate, async (req, res) => {
     });
 
     const result = await response.json();
+
     if (!response.ok || result.ResponseCode !== '0') {
       await paymentRef.update({
         status: 'failed',
         failureReason: result.errorMessage || result.ResponseDescription || 'STK request failed',
         updatedAt: FieldValue.serverTimestamp(),
       });
+
       return res.status(502).json({
         error: result.errorMessage || result.ResponseDescription || 'Safaricom rejected the STK Push request.',
       });
@@ -643,11 +1044,13 @@ app.post('/api/payments/query', authenticate, async (req, res) => {
     if (!isDarajaConfigured()) {
       return res.status(503).json({ error: 'M-Pesa STK Push query backend is not configured yet.' });
     }
+
     const { paymentId } = req.body || {};
     if (!paymentId) return res.status(400).json({ error: 'paymentId is required.' });
 
     const paymentRef = db.collection('payments').doc(String(paymentId));
     const snap = await paymentRef.get();
+
     if (!snap.exists) return res.status(404).json({ error: 'Payment record not found.' });
 
     const payment = snap.data();
@@ -658,6 +1061,7 @@ app.post('/api/payments/query', authenticate, async (req, res) => {
     if (payment.userId !== req.user.uid && !isAdminUser) {
       return res.status(403).json({ error: 'Not authorized to query this payment.' });
     }
+
     if (!payment.checkoutRequestId) {
       return res.status(400).json({ error: 'This payment has no Safaricom CheckoutRequestID.' });
     }
@@ -679,6 +1083,7 @@ app.post('/api/payments/query', authenticate, async (req, res) => {
 
     const result = await response.json();
     const rc = result?.ResultCode !== undefined ? String(result.ResultCode) : '';
+
     if (payment.status === 'pending' && rc && rc !== '0' && rc !== '4999') {
       await paymentRef.update({
         status: rc === '1032' ? 'cancelled' : 'failed',
@@ -699,6 +1104,7 @@ app.post('/api/payments/callback', async (req, res) => {
 
   try {
     if (!db) return;
+
     const callback = req.body?.Body?.stkCallback;
     if (!callback?.CheckoutRequestID) return;
 
@@ -716,6 +1122,7 @@ app.post('/api/payments/callback', async (req, res) => {
     if (payment.status === 'completed') return;
 
     const resultCode = Number(callback.ResultCode);
+
     if (resultCode !== 0) {
       await paymentDoc.ref.update({
         status: resultCode === 1032 ? 'cancelled' : 'failed',
@@ -730,11 +1137,18 @@ app.post('/api/payments/callback', async (req, res) => {
     const receipt = String(metadata.MpesaReceiptNumber || '').trim().toUpperCase();
     const amount = Number(metadata.Amount);
     let phone = String(metadata.PhoneNumber || '').replace(/\D/g, '');
+
     if (phone.startsWith('0')) phone = '254' + phone.slice(1);
 
     const expectedAmount = Number(payment.amountKes || Math.round(Number(payment.amountCents || 0) / 100));
+
     if (!receipt || amount !== expectedAmount || phone !== String(payment.mpesaPhone || '')) {
-      console.error('Payment callback validation failed:', paymentDoc.id, { receipt, amount, expectedAmount, phone });
+      console.error('Payment callback validation failed:', paymentDoc.id, {
+        receipt,
+        amount,
+        expectedAmount,
+        phone,
+      });
       return;
     }
 
@@ -748,6 +1162,7 @@ app.post('/api/payments/callback', async (req, res) => {
         const unlockId = `${payment.userId}_${payment.targetUserId}`;
         const unlockRef = db.collection('chatUnlocks').doc(unlockId);
         const expiresAt = Timestamp.fromDate(new Date(Date.now() + 24 * 60 * 60 * 1000));
+
         tx.set(unlockRef, {
           unlockId,
           buyerId: payment.userId,
@@ -755,20 +1170,23 @@ app.post('/api/payments/callback', async (req, res) => {
           targetUserId: payment.targetUserId,
           targetName: String(payment.targetName || 'Member').slice(0, 60),
           targetPhoto: String(payment.targetPhoto || '').slice(0, 1000),
-          amountKes: CHAT_UNLOCK_KES,
+          amountKes: expectedAmount,
           currency: 'KES',
           mpesaPhone: phone,
           mpesaReceipt: receipt,
           status: 'active',
+          ...(payment.voucherCode ? { adminNote: `Voucher applied: ${payment.voucherCode}` } : {}),
           createdAt: FieldValue.serverTimestamp(),
           expiresAt,
         });
       } else if (paymentType === 'package') {
         const pack = PACKAGES[payment.packageId];
+
         if (!pack) {
           console.error('Unknown package in callback:', payment.packageId);
           return;
         }
+
         const entitlementRef = db.collection('userEntitlements').doc(payment.userId);
         const entitlementSnap = await tx.get(entitlementRef);
         const existing = entitlementSnap.exists ? entitlementSnap.data() : {};
@@ -776,6 +1194,7 @@ app.post('/api/payments/callback', async (req, res) => {
         const now = Timestamp.now();
         const currentExpiry = existing.expiresAt?.toDate?.() || new Date(0);
         const base = currentExpiry > now.toDate() ? currentExpiry : now.toDate();
+
         const expiresAt =
           pack.type === 'unlimited'
             ? Timestamp.fromDate(new Date(base.getTime() + pack.days * 86400000))
@@ -803,6 +1222,25 @@ app.post('/api/payments/callback', async (req, res) => {
         );
       }
 
+      if (payment.voucherCode) {
+        const vRef = db.collection('vouchers').doc(String(payment.voucherCode));
+        const rRef = vRef.collection('redemptions').doc(payment.userId);
+        const [vSnap, rSnap] = await Promise.all([tx.get(vRef), tx.get(rRef)]);
+        if (vSnap.exists && !rSnap.exists) {
+          tx.update(vRef, {
+            usedCount: FieldValue.increment(1),
+            updatedAt: FieldValue.serverTimestamp(),
+          });
+          tx.set(rRef, {
+            userId: payment.userId,
+            code: String(payment.voucherCode),
+            paymentId: paymentDoc.id,
+            discountKes: Number(payment.discountKes || 0),
+            redeemedAt: FieldValue.serverTimestamp(),
+          });
+        }
+      }
+
       tx.update(paymentDoc.ref, {
         status: 'completed',
         mpesaReceipt: receipt,
@@ -823,8 +1261,10 @@ app.post('/api/unlocks', authenticate, async (req, res) => {
     if (!db) {
       return res.status(503).json({ error: 'Payment backend is not configured yet.' });
     }
+
     const buyerId = req.user.uid;
     const targetId = String(req.body.targetUserId || '');
+
     if (!targetId || targetId === buyerId) {
       return res.status(400).json({ error: 'Invalid profile to unlock.' });
     }
@@ -903,19 +1343,26 @@ const MAX_ID_IMAGE_BYTES = 7.5 * 1024 * 1024;
 
 function computeAgeFromDob(dobStr) {
   if (typeof dobStr !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(dobStr)) return null;
+
   const [y, m, d] = dobStr.split('-').map(Number);
   if (y < 1900 || m < 1 || m > 12 || d < 1 || d > 31) return null;
+
   const dob = new Date(Date.UTC(y, m - 1, d));
+
   if (dob.getUTCFullYear() !== y || dob.getUTCMonth() !== m - 1 || dob.getUTCDate() !== d) {
     return null;
   }
+
   const now = new Date();
   if (dob.getTime() > now.getTime()) return null;
+
   let age = now.getUTCFullYear() - y;
   const monthDiff = now.getUTCMonth() + 1 - m;
+
   if (monthDiff < 0 || (monthDiff === 0 && now.getUTCDate() < d)) {
     age -= 1;
   }
+
   return age >= 0 && age <= 125 ? age : null;
 }
 
@@ -932,9 +1379,12 @@ function normalizeNameTokens(value) {
 function checkNameMatch(detectedName, profileName) {
   const idTokens = new Set(normalizeNameTokens(detectedName));
   const profileTokens = normalizeNameTokens(profileName);
+
   if (!idTokens.size || !profileTokens.length) return null;
+
   const matched = profileTokens.filter((t) => idTokens.has(t));
   const requiredMatches = Math.min(2, profileTokens.length);
+
   return matched.length >= requiredMatches;
 }
 
@@ -942,7 +1392,9 @@ function sanitizeIdLast4(raw) {
   const cleaned = String(raw || '')
     .toUpperCase()
     .replace(/[^A-Z0-9]/g, '');
+
   if (cleaned.length < 4) return '';
+
   return cleaned.slice(-4);
 }
 
@@ -1024,6 +1476,7 @@ app.post(
       }
 
       const approxBytes = Math.floor((cleanBase64.length * 3) / 4);
+
       if (approxBytes < 500 || approxBytes > MAX_ID_IMAGE_BYTES) {
         return res.status(400).json({
           error: 'ID image must be between 500 bytes and 7.5 MB.',
@@ -1059,6 +1512,7 @@ app.post(
       });
 
       const rawOutput = interaction.output_text;
+
       if (!rawOutput) {
         return res.status(502).json({
           error: 'The ID scanner did not return a readable result. Please try a clearer photo.',
@@ -1066,6 +1520,7 @@ app.post(
       }
 
       let parsed;
+
       try {
         parsed = JSON.parse(rawOutput);
       } catch {
@@ -1078,14 +1533,17 @@ app.post(
       const validTypes = new Set(['national_id', 'passport', 'drivers_license', 'unknown']);
       const detectedIdType = validTypes.has(parsed?.detectedIdType) ? parsed.detectedIdType : 'unknown';
       const fullName = String(parsed?.fullName || '').trim().slice(0, 100);
+
       const dateOfBirth = /^\d{4}-\d{2}-\d{2}$/.test(String(parsed?.dateOfBirth || '').trim())
         ? String(parsed.dateOfBirth).trim()
         : '';
+
       const computedAge = computeAgeFromDob(dateOfBirth);
       const isOver18 = computedAge === null ? null : computedAge >= 18;
       const idLast4 = sanitizeIdLast4(parsed?.idLast4);
       const validConfidence = new Set(['high', 'medium', 'low']);
       const confidence = validConfidence.has(parsed?.confidence) ? parsed.confidence : 'low';
+
       const warnings = Array.isArray(parsed?.warnings)
         ? parsed.warnings
             .map((w) => String(w || '').trim().slice(0, 140))
@@ -1113,6 +1571,7 @@ app.post(
       });
     } catch (error) {
       console.error('ID scan error:', error?.message || error);
+
       res.status(502).json({
         error:
           error?.message && !String(error.message).includes('API_KEY')
@@ -1123,6 +1582,62 @@ app.post(
   }
 );
 
+function resolveSiteOrigin(req) {
+  const configured = String(process.env.APP_URL || '').trim().replace(/\/$/, '');
+  if (configured && /^https?:\/\//i.test(configured)) return configured;
+  const rawProto = String(req.headers['x-forwarded-proto'] || req.protocol || 'http').split(',')[0].trim().toLowerCase();
+  const proto = rawProto === 'https' ? 'https' : 'http';
+  const rawHost = String(req.headers['x-forwarded-host'] || req.get('host') || 'localhost:3000').split(',')[0].trim();
+  const host = /^[a-zA-Z0-9.:-]+$/.test(rawHost) ? rawHost : 'localhost:3000';
+  return `${proto}://${host}`;
+}
+
+app.get('/robots.txt', (req, res) => {
+  const origin = resolveSiteOrigin(req);
+  res
+    .type('text/plain')
+    .send(
+      [
+        'User-agent: *',
+        'Allow: /',
+        'Disallow: /admin',
+        'Disallow: /api/',
+        '',
+        `Sitemap: ${origin}/sitemap.xml`,
+        '',
+      ].join('\n')
+    );
+});
+
+app.get('/sitemap.xml', (req, res) => {
+  const origin = resolveSiteOrigin(req);
+  const safeOrigin = origin
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;');
+  const today = new Date().toISOString().slice(0, 10);
+  res
+    .type('application/xml')
+    .send(
+      `<?xml version="1.0" encoding="UTF-8"?>\n` +
+        `<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n` +
+        `  <url>\n` +
+        `    <loc>${safeOrigin}/</loc>\n` +
+        `    <lastmod>${today}</lastmod>\n` +
+        `    <changefreq>daily</changefreq>\n` +
+        `    <priority>1.0</priority>\n` +
+        `  </url>\n` +
+        `  <url>\n` +
+        `    <loc>${safeOrigin}/#services</loc>\n` +
+        `    <lastmod>${today}</lastmod>\n` +
+        `    <changefreq>weekly</changefreq>\n` +
+        `    <priority>0.9</priority>\n` +
+        `  </url>\n` +
+        `</urlset>\n`
+    );
+});
+
 async function startServer() {
   const port = Number(process.env.PORT || (isDev ? 3000 : 10000));
 
@@ -1132,9 +1647,11 @@ async function startServer() {
       server: { middlewareMode: true },
       appType: 'spa',
     });
+
     app.use(vite.middlewares);
   } else {
     app.use(express.static(path.join(__dirname, 'dist')));
+
     app.get('*', (req, res, next) => {
       if (req.path.startsWith('/api/')) return next();
       res.sendFile(path.join(__dirname, 'dist', 'index.html'));

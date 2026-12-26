@@ -9,6 +9,7 @@ import {
   Clock,
   Flag,
   Heart,
+  Headphones,
   ImagePlus,
   LogOut,
   MapPin,
@@ -342,8 +343,14 @@ export const PersonalProfileView: React.FC<PersonalProfileViewProps> = ({
         setAlreadyLikedMember(
           sSnap.exists() && (sSnap.data().action === 'like' || sSnap.data().action === 'super')
         );
+        const targetIsSupport = Boolean(
+          targetSnap && targetSnap.exists() && (targetSnap.data() as Profile).isSupport
+        );
         const unlocked =
-          isAdmin || (uSnap.exists() && isUnlockActive(uSnap.data() as { status: string; expiresAt?: Timestamp }));
+          isAdmin ||
+          Boolean(currentUserProfile.isSupport) ||
+          targetIsSupport ||
+          (uSnap.exists() && isUnlockActive(uSnap.data() as { status: string; expiresAt?: Timestamp }));
         setChatUnlocked(unlocked);
         if (unlocked) {
           try {
@@ -952,10 +959,16 @@ export const PersonalProfileView: React.FC<PersonalProfileViewProps> = ({
                 </div>
 
                 <div className="sm:pb-2">
-                  <h1 className="text-2xl sm:text-3xl font-bold text-[#050505] flex items-center gap-2">
+                  <h1 className="text-2xl sm:text-3xl font-bold text-[#050505] flex flex-wrap items-center gap-2">
                     <span>{profile.displayName}</span>
                     {profile.verificationStatus === 'approved' && (
                       <BadgeCheck className="w-6 h-6 text-[#1877F2] shrink-0" />
+                    )}
+                    {profile.isSupport && (
+                      <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-[#E7F3FF] text-[#1877F2] text-xs font-bold">
+                        <Headphones className="w-3.5 h-3.5" />
+                        Support
+                      </span>
                     )}
                   </h1>
                   <p className="text-sm font-semibold text-[#65676B]">

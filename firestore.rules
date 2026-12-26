@@ -84,7 +84,7 @@ service cloud.firestore {
           'city', 'neighborhood', 'preferredTimes', 'favoriteSpot', 'bio',
           'primaryPhotoUrl', 'coverPhotoUrl', 'petName', 'petSpecies', 'petBreed', 'petAge',
           'petPersonality', 'petBio', 'petVaccinated', 'verificationStatus',
-          'accountStatus', 'membershipTier', 'isSampleProfile', 'lastActiveAt',
+          'accountStatus', 'membershipTier', 'isSampleProfile', 'isSupport', 'lastActiveAt',
           'createdAt', 'updatedAt'
         ]) &&
         isValidId(data.userId) &&
@@ -117,6 +117,7 @@ service cloud.firestore {
         data.accountStatus in ['active', 'suspended'] &&
         data.membershipTier in ['free', 'plus', 'priority'] &&
         data.isSampleProfile is bool &&
+        (!('isSupport' in data) || data.isSupport is bool) &&
         (!('lastActiveAt' in data) || data.lastActiveAt is timestamp) &&
         data.createdAt is timestamp &&
         data.updatedAt is timestamp;
@@ -255,7 +256,7 @@ service cloud.firestore {
         isValidId(data.serviceId) &&
         data.name is string && data.name.size() >= 2 && data.name.size() <= 80 &&
         data.category in ['membership', 'verification', 'playdate_pass', 'safety'] &&
-        data.priceCents is int && data.priceCents >= 0 && data.priceCents <= 500000 &&
+        data.priceCents is int && data.priceCents >= 0 && data.priceCents <= 5000000 &&
         data.billingCycle in ['once', 'monthly', 'yearly'] &&
         data.description is string && data.description.size() >= 5 && data.description.size() <= 400 &&
         isValidStringList(data.features, 8, 0) &&
@@ -273,7 +274,8 @@ service cloud.firestore {
         data.keys().hasOnly([
           'paymentId', 'userId', 'userDisplayName', 'serviceId', 'serviceName',
           'amountCents', 'amountKes', 'currency', 'paymentMethod', 'tillNumber',
-          'mpesaPhone', 'mpesaReceipt', 'referenceCode', 'status', 'notes',
+          'mpesaPhone', 'mpesaReceipt', 'voucherCode', 'originalAmountKes', 'discountKes',
+          'referenceCode', 'status', 'notes',
           'paymentType', 'packageId', 'targetUserId', 'targetName', 'targetPhoto',
           'merchantRequestId', 'checkoutRequestId', 'failureReason',
           'paidAmountKes', 'paidAt', 'createdAt', 'updatedAt'
@@ -285,13 +287,45 @@ service cloud.firestore {
         data.serviceName is string && data.serviceName.size() >= 1 && data.serviceName.size() <= 80 &&
         data.amountCents is int && data.amountCents >= 0 && data.amountCents <= 500000 &&
         data.currency in ['KES', 'USD'] &&
-        data.paymentMethod == 'mpesa' &&
+        data.paymentMethod in ['mpesa', 'voucher'] &&
         (!('tillNumber' in data) || (data.tillNumber is string && data.tillNumber.size() <= 20)) &&
         (!('mpesaPhone' in data) || (data.mpesaPhone is string && data.mpesaPhone.size() <= 20)) &&
         (!('mpesaReceipt' in data) || (data.mpesaReceipt is string && data.mpesaReceipt.size() <= 40)) &&
+        (!('voucherCode' in data) || (data.voucherCode is string && data.voucherCode.size() <= 32)) &&
+        (!('originalAmountKes' in data) || (data.originalAmountKes is int && data.originalAmountKes >= 0 && data.originalAmountKes <= 100000)) &&
+        (!('discountKes' in data) || (data.discountKes is int && data.discountKes >= 0 && data.discountKes <= 100000)) &&
         data.referenceCode is string && data.referenceCode.size() >= 4 && data.referenceCode.size() <= 40 &&
         data.status in ['pending', 'completed', 'failed', 'cancelled', 'refunded', 'disputed'] &&
         (!('notes' in data) || (data.notes is string && data.notes.size() <= 300)) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidVoucher(data) {
+      return data.keys().hasAll([
+          'voucherId', 'code', 'discountType', 'discountValue', 'maxUses',
+          'usedCount', 'appliesTo', 'active', 'expiresAt', 'createdBy',
+          'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'voucherId', 'code', 'discountType', 'discountValue', 'maxUses',
+          'usedCount', 'appliesTo', 'description', 'active', 'expiresAt',
+          'createdBy', 'createdAt', 'updatedAt'
+        ]) &&
+        data.voucherId is string && data.voucherId.size() >= 4 && data.voucherId.size() <= 32 &&
+        data.voucherId.matches('^[A-Z0-9_\\-]+$') &&
+        data.code is string && data.code.size() >= 4 && data.code.size() <= 32 &&
+        data.code.matches('^[A-Z0-9_\\-]+$') &&
+        data.discountType in ['percent', 'fixed_kes', 'free_unlock'] &&
+        data.discountValue is int && data.discountValue >= 1 && data.discountValue <= 5000 &&
+        (data.discountType != 'percent' || data.discountValue <= 100) &&
+        data.maxUses is int && data.maxUses >= 1 && data.maxUses <= 10000 &&
+        data.usedCount is int && data.usedCount >= 0 && data.usedCount <= data.maxUses &&
+        data.appliesTo in ['all', 'chat_unlock', 'service', 'package'] &&
+        (!('description' in data) || (data.description is string && data.description.size() <= 160)) &&
+        data.active is bool &&
+        data.expiresAt is timestamp &&
+        isValidId(data.createdBy) &&
         data.createdAt is timestamp &&
         data.updatedAt is timestamp;
     }
@@ -313,12 +347,12 @@ service cloud.firestore {
         data.buyerId != data.targetUserId &&
         data.targetName is string && data.targetName.size() >= 1 && data.targetName.size() <= 60 &&
         isSafeUrl(data.targetPhoto) &&
-        data.amountKes == 100 &&
+        data.amountKes is int && data.amountKes >= 0 && data.amountKes <= 100 &&
         data.currency == 'KES' &&
-        data.mpesaPhone is string && data.mpesaPhone.size() >= 9 && data.mpesaPhone.size() <= 16 &&
-        data.mpesaPhone.matches('^[0-9+]{9,16}$') &&
-        data.mpesaReceipt is string && data.mpesaReceipt.size() >= 6 && data.mpesaReceipt.size() <= 20 &&
-        data.mpesaReceipt.matches('^[A-Z0-9]{6,20}$') &&
+        data.mpesaPhone is string && data.mpesaPhone.size() >= 6 && data.mpesaPhone.size() <= 16 &&
+        data.mpesaPhone.matches('^[A-Z0-9+]{6,16}$') &&
+        data.mpesaReceipt is string && data.mpesaReceipt.size() >= 4 && data.mpesaReceipt.size() <= 32 &&
+        data.mpesaReceipt.matches('^[A-Z0-9_\\-]{4,32}$') &&
         data.status in ['active', 'revoked'] &&
         (!('adminNote' in data) || (data.adminNote is string && data.adminNote.size() <= 200)) &&
         data.createdAt is timestamp &&
@@ -472,14 +506,14 @@ service cloud.firestore {
 
     // 2. Public Discovery Profiles (No PII)
     match /profiles/{userId} {
-      allow get: if isValidId(userId) && isSignedIn() && (
+      allow get: if isValidId(userId) && (
         existing().accountStatus == 'active' ||
         isOwner(userId) ||
         isAdmin()
       );
-      allow list: if isSignedIn() && (
+      allow list: if (
         existing().accountStatus == 'active' ||
-        existing().userId == request.auth.uid ||
+        (isSignedIn() && existing().userId == request.auth.uid) ||
         isAdmin()
       );
       allow create: if isSignedIn() && isValidId(userId) && isValidProfile(incoming()) && (
@@ -490,6 +524,7 @@ service cloud.firestore {
           incoming().accountStatus == 'active' &&
           incoming().membershipTier == 'free' &&
           incoming().isSampleProfile == false &&
+          (!('isSupport' in incoming()) || incoming().isSupport == false || request.auth.token.email == 'emilyrachami@gmail.com') &&
           incoming().createdAt == request.time &&
           incoming().updatedAt == request.time
         ) || (
@@ -698,14 +733,19 @@ service cloud.firestore {
           incoming().senderId == request.auth.uid &&
           incoming().createdAt == request.time &&
           (
-            isAdmin() || (
+            isAdmin() ||
+            request.auth.token.email == 'emilyrachami@gmail.com' || (
               get(/databases/$(database)/documents/matches/$(matchId)).data.status == 'active' && (
                 (
-                  get(/databases/$(database)/documents/matches/$(matchId)).data.userAId == request.auth.uid &&
-                  hasActiveChatPass(request.auth.uid, get(/databases/$(database)/documents/matches/$(matchId)).data.userBId)
+                  get(/databases/$(database)/documents/matches/$(matchId)).data.userAId == request.auth.uid && (
+                    hasActiveChatPass(request.auth.uid, get(/databases/$(database)/documents/matches/$(matchId)).data.userBId) ||
+                    get(/databases/$(database)/documents/profiles/$(get(/databases/$(database)/documents/matches/$(matchId)).data.userBId)).data.get('isSupport', false) == true
+                  )
                 ) || (
-                  get(/databases/$(database)/documents/matches/$(matchId)).data.userBId == request.auth.uid &&
-                  hasActiveChatPass(request.auth.uid, get(/databases/$(database)/documents/matches/$(matchId)).data.userAId)
+                  get(/databases/$(database)/documents/matches/$(matchId)).data.userBId == request.auth.uid && (
+                    hasActiveChatPass(request.auth.uid, get(/databases/$(database)/documents/matches/$(matchId)).data.userAId) ||
+                    get(/databases/$(database)/documents/profiles/$(get(/databases/$(database)/documents/matches/$(matchId)).data.userAId)).data.get('isSupport', false) == true
+                  )
                 )
               )
             )
@@ -771,10 +811,10 @@ service cloud.firestore {
 
     // 9. Admin-Managed Services & Pricing
     match /services/{serviceId} {
-      allow get: if isValidId(serviceId) && isSignedIn() && (
+      allow get: if isValidId(serviceId) && (
         existing().active == true || isAdmin()
       );
-      allow list: if isSignedIn() && (
+      allow list: if (
         existing().active == true || isAdmin()
       );
       allow create: if isValidId(serviceId) && isValidService(incoming()) && isAdmin() &&
@@ -803,7 +843,7 @@ service cloud.firestore {
         incoming().userId == existing().userId &&
         incoming().createdAt == existing().createdAt &&
         incoming().updatedAt == request.time &&
-        incoming().diff(existing()).affectedKeys().hasOnly(['status', 'notes', 'updatedAt']);
+        incoming().diff(existing()).affectedKeys().hasOnly(['status', 'notes', 'serviceName', 'updatedAt']);
       allow delete: if isValidId(paymentId) && isAdmin();
     }
 
@@ -852,14 +892,14 @@ service cloud.firestore {
 
     // 13. Community Photo Feed Posts
     match /posts/{postId} {
-      allow get: if isValidId(postId) && isSignedIn() && (
+      allow get: if isValidId(postId) && (
         existing().visibility == 'public' ||
-        existing().authorId == request.auth.uid ||
+        (isSignedIn() && existing().authorId == request.auth.uid) ||
         isAdmin()
       );
-      allow list: if isSignedIn() && (
+      allow list: if (
         existing().visibility == 'public' ||
-        existing().authorId == request.auth.uid ||
+        (isSignedIn() && existing().authorId == request.auth.uid) ||
         isAdmin()
       );
       allow create: if isSignedIn() && isValidId(postId) && isValidPost(incoming()) &&
@@ -999,14 +1039,14 @@ service cloud.firestore {
 
     // 15. Facebook-Style Stories (Photo & Video)
     match /stories/{storyId} {
-      allow get: if isValidId(storyId) && isSignedIn() && (
+      allow get: if isValidId(storyId) && (
         existing().visibility == 'public' ||
-        existing().authorId == request.auth.uid ||
+        (isSignedIn() && existing().authorId == request.auth.uid) ||
         isAdmin()
       );
-      allow list: if isSignedIn() && (
+      allow list: if (
         existing().visibility == 'public' ||
-        existing().authorId == request.auth.uid ||
+        (isSignedIn() && existing().authorId == request.auth.uid) ||
         isAdmin()
       );
       allow create: if isSignedIn() && isValidId(storyId) && isValidStory(incoming()) &&
@@ -1209,6 +1249,35 @@ service cloud.firestore {
           get(/databases/$(database)/documents/serviceRequests/$(requestId)).data.requesterId == request.auth.uid ||
           isAdmin()
         );
+      }
+    }
+    // 20. Admin-Created Promotional & Free-Unlock Vouchers
+    match /vouchers/{voucherId} {
+      allow get: if isValidId(voucherId) && isAdmin();
+      allow list: if isAdmin();
+      allow create: if isValidId(voucherId) && isValidVoucher(incoming()) && isAdmin() &&
+        incoming().voucherId == voucherId &&
+        incoming().code == voucherId &&
+        incoming().usedCount == 0 &&
+        incoming().createdBy == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isValidId(voucherId) && isValidVoucher(incoming()) && isAdmin() &&
+        incoming().voucherId == existing().voucherId &&
+        incoming().code == existing().code &&
+        incoming().createdBy == existing().createdBy &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time;
+      allow delete: if isValidId(voucherId) && isAdmin();
+
+      match /redemptions/{userId} {
+        allow get: if isValidId(voucherId) && isValidId(userId) && (
+          isOwner(userId) || isAdmin()
+        );
+        allow list: if isSignedIn() && (
+          existing().userId == request.auth.uid || isAdmin()
+        );
+        allow create, update, delete: if false;
       }
     }
   }

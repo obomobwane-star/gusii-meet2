@@ -19,6 +19,7 @@ import {
   Rows3,
   Video,
   PlaySquare,
+  Headphones,
 } from 'lucide-react';
 import {
   collection,
@@ -46,6 +47,7 @@ import {
   PRESET_PORTRAITS,
   SEED_SAMPLE_POSTS,
   SEED_SAMPLE_STORIES,
+  SUPPORT_EMAIL,
 } from '../constants';
 import { SafeImage } from './SafeImage';
 import { BookMeModal, BookableHost } from './BookMeModal';
@@ -70,6 +72,7 @@ export const PhotoFeedView: React.FC<PhotoFeedViewProps> = ({
   onViewProfile,
 }) => {
   const [posts, setPosts] = useState<PhotoPost[]>([]);
+  const [activeProfiles, setActiveProfiles] = useState<Profile[]>([]);
   const [authorPresence, setAuthorPresence] = useState<Record<string, Profile['lastActiveAt']>>({});
   const [likedPostIds, setLikedPostIds] = useState<Set<string>>(new Set());
   const [loading, setLoading] = useState(true);
@@ -109,14 +112,17 @@ export const PhotoFeedView: React.FC<PhotoFeedViewProps> = ({
       list.sort((a, b) => (b.createdAt?.toMillis?.() || 0) - (a.createdAt?.toMillis?.() || 0));
       setPosts(list);
 
-      // Load real presence timestamps for active members
+      // Load real presence timestamps & active member directory for people search + Support
       getDocs(query(collection(db, 'profiles'), where('accountStatus', '==', 'active'), limit(60)))
         .then((profSnap) => {
           const map: Record<string, Profile['lastActiveAt']> = {};
+          const list: Profile[] = [];
           profSnap.docs.forEach((d) => {
             const p = d.data() as Profile;
+            list.push(p);
             map[p.userId] = p.lastActiveAt;
           });
+          setActiveProfiles(list);
           setAuthorPresence(map);
         })
         .catch(() => {});
@@ -144,6 +150,20 @@ export const PhotoFeedView: React.FC<PhotoFeedViewProps> = ({
   }, [currentUserProfile.userId]);
 
   const q = searchQuery.trim().toLowerCase();
+  const supportProfile = activeProfiles.find((p) => p.isSupport) || null;
+  const matchingPeople = q
+    ? activeProfiles.filter((p) => {
+        const supportTag = p.isSupport ? 'support help emily' : '';
+        return (
+          p.displayName.toLowerCase().includes(q) ||
+          p.city.toLowerCase().includes(q) ||
+          (p.neighborhood || '').toLowerCase().includes(q) ||
+          p.petName.toLowerCase().includes(q) ||
+          p.petBreed.toLowerCase().includes(q) ||
+          supportTag.includes(q)
+        );
+      })
+    : [];
   const visiblePosts = posts.filter((p) => {
     const type = p.mediaType === 'video' ? 'video' : 'photo';
     if (feedFilter === 'photo' && type !== 'photo') return false;
@@ -486,8 +506,45 @@ export const PhotoFeedView: React.FC<PhotoFeedViewProps> = ({
             Verify Profile
           </button>
 
-          <div className="pt-4 mt-4 border-t border-[#CED0D4] px-3 text-[11px] text-[#65676B] leading-relaxed">
-            Gusii Meet · Age 18+ confirmed · Both men and women verified by admin for safety.
+          <div className="pt-4 mt-4 border-t border-[#CED0D4] space-y-2">
+            {supportProfile ? (
+              <button
+                type="button"
+                onClick={() => onViewProfile?.(supportProfile.userId)}
+                className="w-full flex items-center gap-3 px-3 py-2.5 rounded-xl bg-white border border-[#E4E6EB] hover:bg-[#E7F3FF]/60 transition-colors text-left cursor-pointer"
+              >
+                <div className="w-9 h-9 rounded-full overflow-hidden border border-[#1877F2] shrink-0">
+                  <SafeImage
+                    src={supportProfile.primaryPhotoUrl}
+                    alt={supportProfile.displayName}
+                    className="w-full h-full object-cover"
+                  />
+                </div>
+                <div className="min-w-0">
+                  <p className="text-xs font-bold text-[#050505] flex items-center gap-1 truncate">
+                    <span className="truncate">{supportProfile.displayName}</span>
+                    <span className="text-[10px] font-bold text-[#1877F2]">Support</span>
+                  </p>
+                  <p className="text-[10px] text-[#65676B] truncate">{SUPPORT_EMAIL}</p>
+                </div>
+              </button>
+            ) : (
+              <a
+                href={`mailto:${SUPPORT_EMAIL}`}
+                className="w-full flex items-center gap-3 px-3 py-2.5 rounded-xl bg-white border border-[#E4E6EB] hover:bg-[#E7F3FF]/60 transition-colors text-left"
+              >
+                <span className="w-9 h-9 rounded-full bg-[#E7F3FF] text-[#1877F2] flex items-center justify-center shrink-0">
+                  <Headphones className="w-4 h-4" />
+                </span>
+                <div className="min-w-0">
+                  <p className="text-xs font-bold text-[#050505]">Gusii Meet Support</p>
+                  <p className="text-[10px] text-[#65676B] truncate">{SUPPORT_EMAIL}</p>
+                </div>
+              </a>
+            )}
+            <p className="px-3 text-[11px] text-[#65676B] leading-relaxed">
+              Gusii Meet · Age 18+ confirmed · Both men and women verified by admin for safety.
+            </p>
           </div>
         </aside>
 
@@ -499,6 +556,49 @@ export const PhotoFeedView: React.FC<PhotoFeedViewProps> = ({
               <button onClick={() => setToast('')} className="cursor-pointer">
                 <X className="w-4 h-4" />
               </button>
+            </div>
+          )}
+
+          {q && (
+            <div className="bg-white rounded-xl border border-[#E4E6EB] p-4 space-y-3 shadow-[0_1px_2px_rgba(0,0,0,0.05)]">
+              <div className="flex items-center justify-between">
+                <h2 className="text-sm font-bold text-[#050505]">
+                  People matching “{searchQuery.trim()}”
+                </h2>
+                <span className="text-xs text-[#65676B] tabular-nums">{matchingPeople.length}</span>
+              </div>
+              {matchingPeople.length === 0 ? (
+                <p className="text-xs text-[#65676B]">No member profiles match that name or location.</p>
+              ) : (
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                  {matchingPeople.slice(0, 6).map((person) => (
+                    <button
+                      key={person.userId}
+                      type="button"
+                      onClick={() => onViewProfile?.(person.userId)}
+                      className="flex items-center gap-3 p-2.5 rounded-xl border border-[#E4E6EB] hover:bg-[#F0F2F5] text-left cursor-pointer"
+                    >
+                      <div className="w-10 h-10 rounded-full overflow-hidden border border-[#E4E6EB] shrink-0">
+                        <SafeImage src={person.primaryPhotoUrl} alt={person.displayName} className="w-full h-full object-cover" />
+                      </div>
+                      <div className="min-w-0">
+                        <p className="text-xs font-bold text-[#050505] flex items-center gap-1 truncate">
+                          <span className="truncate">{person.displayName}</span>
+                          {person.verificationStatus === 'approved' && (
+                            <BadgeCheck className="w-3.5 h-3.5 text-[#1877F2] shrink-0" />
+                          )}
+                          {person.isSupport && (
+                            <span className="text-[10px] font-bold text-[#1877F2]">Support</span>
+                          )}
+                        </p>
+                        <p className="text-[11px] text-[#65676B] truncate">
+                          {person.city} · {person.petName}
+                        </p>
+                      </div>
+                    </button>
+                  ))}
+                </div>
+              )}
             </div>
           )}
 

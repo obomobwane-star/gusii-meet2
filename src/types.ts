@@ -13,7 +13,7 @@ export type MessageType = 'text' | 'playdate_invite' | 'system';
 export type PlaydateStatus = 'proposed' | 'accepted' | 'declined' | 'cancelled' | 'completed';
 export type ServiceCategory = 'membership' | 'verification' | 'playdate_pass' | 'safety';
 export type BillingCycle = 'once' | 'monthly' | 'yearly';
-export type PaymentMethod = 'mpesa';
+export type PaymentMethod = 'mpesa' | 'voucher';
 export type PaymentStatus = 'pending' | 'completed' | 'failed' | 'cancelled' | 'refunded' | 'disputed';
 export type ReportCategory =
   | 'inappropriate_photo'
@@ -49,6 +49,7 @@ export interface Profile {
   accountStatus: AccountStatus;
   membershipTier: MembershipTier;
   isSampleProfile: boolean;
+  isSupport?: boolean;
   lastActiveAt?: Timestamp;
   createdAt?: Timestamp;
   updatedAt?: Timestamp;
@@ -166,9 +167,31 @@ export interface Payment {
   paymentMethod: PaymentMethod;
   mpesaPhone?: string;
   mpesaReceipt?: string;
+  voucherCode?: string;
+  originalAmountKes?: number;
+  discountKes?: number;
   referenceCode: string;
   status: PaymentStatus;
   notes?: string;
+  createdAt?: Timestamp;
+  updatedAt?: Timestamp;
+}
+
+export type VoucherDiscountType = 'percent' | 'fixed_kes' | 'free_unlock';
+export type VoucherScope = 'all' | 'chat_unlock' | 'service' | 'package';
+
+export interface Voucher {
+  voucherId: string;
+  code: string;
+  discountType: VoucherDiscountType;
+  discountValue: number;
+  maxUses: number;
+  usedCount: number;
+  appliesTo: VoucherScope;
+  description?: string;
+  active: boolean;
+  expiresAt?: Timestamp;
+  createdBy: string;
   createdAt?: Timestamp;
   updatedAt?: Timestamp;
 }

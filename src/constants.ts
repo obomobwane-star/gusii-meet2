@@ -49,6 +49,46 @@ export const PET_TRAIT_OPTIONS = [
 export const CHAT_UNLOCK_KES = 100;
 export const MPESA_TILL_NUMBER = '8290768';
 export const MPESA_BUSINESS_NAME = 'GUSII MEET KENYA';
+export const SUPPORT_EMAIL = 'emilyrachami@gmail.com';
+export const PHONE_EMAIL_DOMAIN = 'phone.gusiimeet.app';
+
+export function isPhoneIdentifier(raw: string): boolean {
+  const trimmed = raw.trim();
+  return Boolean(trimmed) && !trimmed.includes('@');
+}
+
+export function identifierToAuthEmail(raw: string): string {
+  const trimmed = raw.trim();
+  if (trimmed.includes('@')) return trimmed.toLowerCase();
+  const safeToken = trimmed.replace(/[^a-zA-Z0-9]/g, '').toLowerCase();
+  return `p_${safeToken}@${PHONE_EMAIL_DOMAIN}`;
+}
+
+export function isPhoneAliasEmail(email?: string | null): boolean {
+  return Boolean(email && email.toLowerCase().endsWith(`@${PHONE_EMAIL_DOMAIN}`));
+}
+
+export function extractPhoneFromAlias(email?: string | null): string {
+  if (!isPhoneAliasEmail(email) || !email) return '';
+  return email.slice(0, email.indexOf('@')).replace(/^p_/, '');
+}
+
+export interface UnlockPackageDefinition {
+  id: string;
+  name: string;
+  price: number;
+  detail: string;
+  ladies?: boolean;
+  highlight?: string;
+}
+
+export const SHARED_UNLOCK_PACKAGES: UnlockPackageDefinition[] = [
+  { id: 'premium', name: 'Premium', price: 100, detail: '1 profile unlock credit' },
+  { id: 'gold', name: 'Gold', price: 400, detail: '5 profile unlock credits', highlight: 'Best value' },
+  { id: 'weekly_ladies', name: 'Weekly Ladies', price: 1000, detail: '7 days unlimited unlocks + VVIP matching', ladies: true },
+  { id: 'monthly_ladies', name: 'Monthly Ladies', price: 2000, detail: '30 days unlimited unlocks + VVIP matching', ladies: true },
+  { id: 'vvip', name: 'VVIP', price: 3000, detail: '30 days unlimited profile unlocks', highlight: 'Unlimited' },
+];
 
 export const SUGGESTED_PLAYDATE_SPOTS = [
   'Milimani Garden Cafe · Kisii',

@@ -40,6 +40,7 @@
         "accountStatus": { "type": "string", "enum": ["active", "suspended"] },
         "membershipTier": { "type": "string", "enum": ["free", "plus", "priority"] },
         "isSampleProfile": { "type": "boolean" },
+        "isSupport": { "type": "boolean" },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
@@ -210,11 +211,14 @@
         "serviceName": { "type": "string", "maxLength": 80 },
         "amountCents": { "type": "integer" },
         "currency": { "type": "string", "enum": ["KES", "USD"] },
-        "paymentMethod": { "type": "string", "enum": ["mpesa", "card_sandbox", "bank_transfer", "apple_pay_sandbox"] },
+        "paymentMethod": { "type": "string", "enum": ["mpesa", "voucher"] },
         "mpesaPhone": { "type": "string", "maxLength": 20 },
         "mpesaReceipt": { "type": "string", "maxLength": 40 },
+        "voucherCode": { "type": "string", "maxLength": 32 },
+        "originalAmountKes": { "type": "integer" },
+        "discountKes": { "type": "integer" },
         "referenceCode": { "type": "string", "minLength": 4, "maxLength": 40 },
-        "status": { "type": "string", "enum": ["pending", "completed", "refunded", "disputed"] },
+        "status": { "type": "string", "enum": ["pending", "completed", "failed", "cancelled", "refunded", "disputed"] },
         "notes": { "type": "string", "maxLength": 300 },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
@@ -388,6 +392,44 @@
         "hostPhoto", "hostPet", "location", "scheduledDate", "scheduledTime",
         "bookingType", "feeCents", "status", "createdAt", "updatedAt"
       ]
+    },
+    "Voucher": {
+      "title": "Voucher",
+      "description": "Admin-created discount or free-unlock promotional voucher code.",
+      "type": "object",
+      "properties": {
+        "voucherId": { "type": "string", "maxLength": 32, "pattern": "^[A-Z0-9_\\-]+$" },
+        "code": { "type": "string", "minLength": 4, "maxLength": 32, "pattern": "^[A-Z0-9_\\-]+$" },
+        "discountType": { "type": "string", "enum": ["percent", "fixed_kes", "free_unlock"] },
+        "discountValue": { "type": "integer" },
+        "maxUses": { "type": "integer" },
+        "usedCount": { "type": "integer" },
+        "appliesTo": { "type": "string", "enum": ["all", "chat_unlock", "service", "package"] },
+        "description": { "type": "string", "maxLength": 160 },
+        "active": { "type": "boolean" },
+        "expiresAt": { "type": "string", "format": "date-time" },
+        "createdBy": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "voucherId", "code", "discountType", "discountValue", "maxUses",
+        "usedCount", "appliesTo", "active", "expiresAt", "createdBy",
+        "createdAt", "updatedAt"
+      ]
+    },
+    "VoucherRedemption": {
+      "title": "VoucherRedemption",
+      "description": "Server-recorded voucher redemption preventing duplicate use by the same user.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "code": { "type": "string", "maxLength": 32 },
+        "paymentId": { "type": "string", "maxLength": 128 },
+        "discountKes": { "type": "integer" },
+        "redeemedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "code", "paymentId", "discountKes", "redeemedAt"]
     }
   },
   "firestore": {
@@ -466,6 +508,14 @@
     "/contactCards/{userId}": {
       "schema": { "$ref": "#/entities/ContactCard" },
       "description": "Paywalled member phone numbers readable only by owner, admin, or buyers with an active 24h chat pass."
+    },
+    "/vouchers/{voucherId}": {
+      "schema": { "$ref": "#/entities/Voucher" },
+      "description": "Admin-created promotional and free-unlock vouchers."
+    },
+    "/vouchers/{voucherId}/redemptions/{userId}": {
+      "schema": { "$ref": "#/entities/VoucherRedemption" },
+      "description": "Per-user redemption records preventing duplicate voucher use."
     }
   }
 }

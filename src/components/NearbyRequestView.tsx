@@ -50,6 +50,7 @@ import { ChatUnlockModal, UnlockableTarget } from './ChatUnlockModal';
 
 interface NearbyRequestViewProps {
   currentUserProfile: Profile;
+  isAdmin?: boolean;
   onViewProfile: (userId: string) => void;
   onOpenChat: () => void;
 }
@@ -73,6 +74,7 @@ function matchesAudience(
 
 export const NearbyRequestView: React.FC<NearbyRequestViewProps> = ({
   currentUserProfile,
+  isAdmin = false,
   onViewProfile,
   onOpenChat,
 }) => {
@@ -399,6 +401,10 @@ export const NearbyRequestView: React.FC<NearbyRequestViewProps> = ({
   };
 
   const handleOpenChatOrUnlock = async (resp: AvailabilityResponse) => {
+    if (isAdmin) {
+      onOpenChat();
+      return;
+    }
     try {
       const unlockSnap = await getDoc(
         doc(db, 'chatUnlocks', `${currentUserProfile.userId}_${resp.responderId}`)
