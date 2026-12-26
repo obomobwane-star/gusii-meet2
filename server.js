@@ -1313,7 +1313,6 @@ app.post('/api/unlocks', authenticate, async (req, res) => {
       const target = targetSnap.data();
       const entitlement = entitlementSnap.data();
 
-      if (!entitlement) throw new Error('Purchase an unlock package via M-Pesa Till STK Push first.');
 
       const activeUnlock = [unlockSnap, reverseUnlockSnap].find(
         (snap) =>
@@ -1324,7 +1323,9 @@ app.post('/api/unlocks', authenticate, async (req, res) => {
 
       if (activeUnlock) return activeUnlock.data();
 
-      if (!entitlement) throw new Error('Purchase an unlock package via M-Pesa Till STK Push first.');
+      if (!entitlement) {
+        throw new Error('Purchase an unlock package via M-Pesa Till STK Push first.');
+      }
 
       if (
         (unlockSnap.exists && unlockSnap.data()?.status === 'revoked') ||
@@ -1361,7 +1362,11 @@ app.post('/api/unlocks', authenticate, async (req, res) => {
         mpesaReceipt: entitlement.lastMpesaReceipt || 'PACKAGE',
         status: 'active',
         createdAt: FieldValue.serverTimestamp(),
-        expiresAt: Timestamp.fromDate(new Date(Date.now() + 86400000)),
+        // Unlimited packages last through their remaining package term.
+        // Credit-based profile unlocks last 24 hours each.
+        expiresAt: unlimited
+          ? entitlement.expiresAt
+          : Timestamp.fromDate(new Date(Date.now() + 86400000)),
       };
 
       tx.set(unlockRef, unlock);
